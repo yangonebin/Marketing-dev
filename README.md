@@ -27,7 +27,9 @@ npm run dev
 
 기본 미리보기 주소는 `http://localhost:5173`입니다.
 
-04·05는 [대시보드 통합용 raw](https://docs.google.com/spreadsheets/d/1AJpOzH3wc3NNxpgaJXPE5F7bshoqLM8L5B9bbadDHK4/edit)의 `미디어믹스`와 `UTM 누적(26FW~)`을 사용합니다. 05는 같은 파일의 `_BY`와 `_BK` 매체 탭에서 성과를 읽습니다. `MIX_BY`와 `MIX_BK`는 성과 집계에서 제외합니다. 서버 서비스 계정에 통합 시트의 뷰어 권한이 필요하며 조회 결과는 5분간 캐시합니다.
+소재별 리포트는 게재보고가 연결된 캠페인에서 통합용 raw 시트의 메타 및 유튜브 영상 성과를 보여줍니다. 미리보기 이미지와 매핑은 `.dashboard-data/campaign-creative-preview/`에 저장합니다. `provenance.json`에는 새로 연결한 6개 보고서의 슬라이드 번호와 광고 표기를 기록합니다. 다른 실행 환경에서 이미지를 표시하려면 해당 폴더의 이미지와 `manifest.json`을 옮깁니다.
+
+01·02·04·05는 [대시보드 통합용 raw](https://docs.google.com/spreadsheets/d/1AJpOzH3wc3NNxpgaJXPE5F7bshoqLM8L5B9bbadDHK4/edit)의 `_BY`와 `_BK` 매체 탭에서 성과를 읽습니다. `MIX_BY`와 `MIX_BK`는 성과 집계에서 제외합니다. 광고비는 `소진금액(수수료포함)`, GA 성과는 `세션`, `전환`, `매출액` 열을 사용합니다. 04·05의 캠페인 분류와 목표는 같은 파일의 `미디어믹스`와 `UTM 누적(26FW~)`을 참조합니다. 04에서 원본 시트에 없는 사용자·세션 시간·이벤트 지표는 `–`로 표시합니다. 서버 서비스 계정에 통합 시트의 뷰어 권한이 필요하며 조회 결과는 5분간 캐시합니다.
 
 Marketing Dev Launcher처럼 실행 시 `-p` 또는 `--port`로 미리보기 포트를 전달하는 경우에도 해당 포트를 사용합니다.
 

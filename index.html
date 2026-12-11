@@ -11,17 +11,21 @@
   <body>
     <div class="shell">
       <aside class="sidebar">
-        <a class="brand" href="#overview" aria-label="블랙야크 퍼포먼스 홈">
+        <a class="brand" href="#report-summary" aria-label="블랙야크 퍼포먼스 홈">
           <img src="assets/blackyak-modern-logo.png" alt="BLACKYAK" />
         </a>
 
         <nav aria-label="주요 메뉴">
           <p class="nav-label">REPORT</p>
-          <a class="active" href="#overview"><span>01</span>성과 개요</a>
-          <a href="#media-product-report"><span>02</span>매체 별 리포트</a>
-          <a href="#ga-report"><span>03</span>GA 리포트</a>
-          <a href="#campaign-report"><span>04</span>캠페인 리포트</a>
-          <a href="#test-report"><span>05</span>테스트 리포트</a>
+          <a class="active" href="#report-summary"><span>01</span>SUMMARY</a>
+          <a href="#report-media"><span>02</span>매체별 리포트</a>
+          <a href="#report-creative"><span>03</span>소재별 리포트</a>
+          <a href="#report-mix"><span>04</span>미디어믹스</a>
+          <a href="#overview"><span>99</span>성과 개요</a>
+          <a href="#media-product-report"><span>99</span>매체 별 리포트</a>
+          <a href="#ga-report"><span>99</span>GA 리포트</a>
+          <a href="#campaign-report"><span>99</span>캠페인 리포트</a>
+          <a href="#test-report"><span>99</span>테스트 리포트</a>
         </nav>
 
         <div class="sidebar-status">
@@ -38,7 +42,7 @@
             <h1>SUMMARY</h1>
           </div>
           <div class="page-header-controls">
-          <span id="test-report-data-label" hidden>Google Sheets 원본 데이터</span>
+          <span id="test-report-data-label" class="campaign-source-label" hidden>Google Sheets 원본 데이터</span>
           <label id="campaign-global-filter" class="campaign-primary-filter campaign-global-filter" hidden>
             <span>캠페인</span>
             <select id="campaign-select" disabled><option value="all">캠페인 불러오는 중…</option></select>
@@ -81,6 +85,16 @@
                 <button type="button" data-period="last-month">지난 달</button>
                 <button type="button" data-period="custom">날짜 선택</button>
               </div>
+              <fieldset id="campaign-comparison-period" hidden>
+                <legend>비교 기간</legend>
+                <div class="date-fields">
+                  <label>시작일<input id="campaign-comparison-start" type="date" /></label>
+                  <span aria-hidden="true">—</span>
+                  <label>종료일<input id="campaign-comparison-end" type="date" /></label>
+                </div>
+                <button id="campaign-comparison-reset" class="campaign-comparison-reset" type="button">전주 동요일</button>
+              </fieldset>
+              <p id="campaign-period-error" class="period-error" role="alert" hidden></p>
               <div class="period-actions"><button id="period-cancel" type="button">취소</button><button id="period-apply" type="button">적용</button></div>
             </div>
           </div>
@@ -108,6 +122,10 @@
             </div>
           </div>
           </div>
+          <label id="campaign-brand-filter" class="campaign-primary-filter campaign-global-filter" hidden>
+            <span>구분</span>
+            <select id="campaign-brand"><option value="all">통합</option><option value="BY">BY</option><option value="BK">BK</option></select>
+          </label>
           </div>
         </header>
 
@@ -202,14 +220,17 @@
               <div class="campaign-title-row">
                 <h2 id="campaign-report-title">캠페인 성과 리포트</h2>
               </div>
-              <p id="campaign-summary-description" class="panel-subtitle">캠페인별 핵심 성과를 비교하고 흐름을 확인하세요. · 목업 데이터</p>
+              <p id="campaign-summary-description" class="panel-subtitle">–는 원본 시트에 조회값이 없는 지표입니다.</p>
             </div>
-            <div class="campaign-filters" aria-label="캠페인 리포트 필터">
-              <label>사업부<select id="campaign-business"><option value="all" selected>통합</option><option value="MKT">MKT</option><option value="PERF">PERF</option></select></label>
-              <div class="campaign-media-control">
-                <span>매체</span>
-                <button id="campaign-media-trigger" type="button" aria-expanded="false" aria-controls="campaign-media-options"><strong id="campaign-media-summary">전체 매체</strong><i></i></button>
-                <div id="campaign-media-options" class="campaign-media-options" hidden></div>
+            <div class="campaign-filter-panel">
+              <a id="campaign-report-data-label" class="campaign-source-label campaign-source-note" href="https://docs.google.com/spreadsheets/d/1AJpOzH3wc3NNxpgaJXPE5F7bshoqLM8L5B9bbadDHK4/edit?gid=1174358383#gid=1174358383" target="_blank" rel="noopener noreferrer">Google Sheets 원본 데이터</a>
+              <div id="campaign-summary-filters" class="campaign-filters" aria-label="캠페인 리포트 필터">
+                <label id="campaign-business-filter">사업부<select id="campaign-business"><option value="all" selected>통합</option><option value="PERF">PERF</option><option value="MKT">MKT</option></select></label>
+                <div class="campaign-media-control">
+                  <span>매체</span>
+                  <button id="campaign-media-trigger" type="button" aria-expanded="false" aria-controls="campaign-media-options"><strong id="campaign-media-summary">전체 매체</strong><i></i></button>
+                  <div id="campaign-media-options" class="campaign-media-options" hidden></div>
+                </div>
               </div>
             </div>
           </div>
@@ -233,28 +254,28 @@
           </div>
           <div id="campaign-media-tab" class="campaign-tab-panel media-data-report" hidden>
             <div class="media-report-header">
-              <div><p class="section-number">MEDIA DATA REPORT</p><h2>매체 데이터</h2><p id="campaign-media-description" class="panel-subtitle">매체별 성과를 요약·주차·일자 기준으로 확인하세요. · 목업 데이터</p></div>
+              <div><p class="section-number">MEDIA DATA REPORT</p><h2>매체 데이터</h2><p id="campaign-media-description" class="panel-subtitle">매체별 성과를 요약·주차·일자 기준으로 확인합니다.</p></div>
               <span class="media-report-badge">3 SECTIONS</span>
             </div>
 
             <article class="panel media-performance-panel">
-              <div class="panel-heading"><div><p class="section-number">01 · MEDIA PERFORMANCE</p><h2>매체별 성과</h2><p class="panel-subtitle">매체별 운영 시작일부터 전일까지 누적 · 한국시간 기준</p></div><span class="updated-at">단위 · 원, 건, %</span></div>
+              <div class="panel-heading"><div><p class="section-number">01 · MEDIA PERFORMANCE</p><h2>매체별 성과</h2><p id="campaign-media-period-description" class="panel-subtitle">선택 기간의 매체별 성과 · 한국시간 기준</p></div><span class="updated-at">단위 · 원, 건, %</span></div>
               <div class="performance-progress-row"><div class="business-progress-block">
               <div class="business-progress-heading"><div><p class="section-number">BUSINESS GOAL PROGRESS</p><h3>사업부별 목표 진척률</h3></div><small>목표 100% 기준</small></div>
               <div id="business-progress-cards" class="media-performance-cards business-progress-cards"><p class="empty-state">사업부별 진척률을 불러오는 중…</p></div>
               </div><section class="goal-kpi-scoreboard compact" aria-labelledby="goal-kpi-title"><div class="goal-kpi-heading"><div><p class="section-number">GOAL KPI GAP</p><h2 id="goal-kpi-title">목표별 KPI GAP</h2></div></div><div id="goal-kpi-grid" class="goal-kpi-grid"><p class="empty-state">목표별 KPI를 불러오는 중…</p></div></section></div>
-              <div class="table-wrap"><table class="media-detail-table">
+              <div class="table-wrap"><table id="campaign-media-performance-table" class="media-detail-table">
                 <thead>
-                  <tr class="media-group-head"><th colspan="5" class="attribute-group"><span>01</span>속성</th><th colspan="9" class="media-metric-group"><span>02</span>매체 데이터</th><th colspan="5" class="purchase-group" data-report-purchase-group><span>03</span>구매 데이터</th><th colspan="3" scope="colgroup" class="ga-conversion-group test-report-column"><span>04</span>GA 전환 데이터</th></tr>
-                  <tr><th>사업부</th><th>목표</th><th>플랫폼</th><th>매체</th><th>기간</th><th>광고비</th><th>노출</th><th>클릭</th><th>조회</th><th>CPM</th><th>CPC</th><th>CPV</th><th>CTR</th><th>VTR</th><th>구매수</th><th>총수익</th><th data-report-cpo>CPO</th><th>CVR</th><th>ROAS</th><th scope="col" class="ga-conversion-cell test-report-column">구매수</th><th scope="col" class="ga-conversion-cell test-report-column">총수익</th><th scope="col" class="ga-conversion-cell test-report-column">ROAS</th></tr>
+                  <tr class="media-group-head"><th id="media-performance-attribute-group" colspan="4" class="attribute-group"><span>01</span>속성</th><th colspan="9" class="media-metric-group"><span>02</span>매체 데이터</th><th colspan="5" class="purchase-group" data-report-purchase-group><span>03</span>구매 데이터</th><th colspan="3" scope="colgroup" class="ga-conversion-group test-report-column"><span>04</span>GA 전환 데이터</th></tr>
+                  <tr><th id="media-performance-business-header" hidden>사업부</th><th>목표</th><th>플랫폼</th><th>매체</th><th>기간</th><th>광고비</th><th>노출</th><th>클릭</th><th>조회</th><th>CPM</th><th>CPC</th><th>CPV</th><th>CTR</th><th>VTR</th><th>구매수</th><th>총수익</th><th data-report-cpo>CPO</th><th>CVR</th><th>ROAS</th><th scope="col" class="ga-conversion-cell test-report-column">구매수</th><th scope="col" class="ga-conversion-cell test-report-column">총수익</th><th scope="col" class="ga-conversion-cell test-report-column">ROAS</th></tr>
                 </thead>
-                <tbody id="campaign-media-detail-body"><tr><td colspan="19" class="empty-state">매체 데이터를 불러오는 중…</td></tr></tbody>
+                <tbody id="campaign-media-detail-body"><tr><td colspan="18" class="empty-state">매체 데이터를 불러오는 중…</td></tr></tbody>
               </table></div>
             </article>
 
             <article class="panel media-weekly-panel">
-              <div class="panel-heading"><div><p class="section-number">02 · WEEKLY MEDIA PERFORMANCE</p><h2>주차별 매체 성과</h2><p class="panel-subtitle">월요일–일요일 기준 · 직전 주차 대비 증감률 표시</p></div><div class="weekly-ga-heading-actions"><div class="time-toggle test-report-controls" role="group" aria-label="주차별 매체 성과 사업부"><button class="active" type="button" data-weekly-media-unit="all" aria-pressed="true">전체</button><button type="button" data-weekly-media-unit="MKT" aria-pressed="false">MKT</button><button type="button" data-weekly-media-unit="PERF" aria-pressed="false">PERF</button></div><div class="time-toggle legacy-weekly-media-controls" aria-label="주차별 매체 성과 표시 기준"><button class="active" type="button" data-weekly-media-view="combined">통합</button><button type="button" data-weekly-media-view="business">사업부별</button></div><span class="updated-at">전일까지 누적</span></div></div>
-              <div class="table-wrap"><table class="media-weekly-table"><thead><tr><th>주차</th><th id="weekly-media-business-header" hidden>사업부</th><th>광고비</th><th>노출</th><th>클릭</th><th>CTR</th><th>구매</th><th>매출</th><th>ROAS</th></tr></thead><tbody id="campaign-media-weekly-body"><tr><td colspan="8" class="empty-state">주차별 데이터를 불러오는 중…</td></tr></tbody></table></div>
+              <div class="panel-heading"><div><p class="section-number">02 · WEEKLY MEDIA PERFORMANCE</p><h2>주차별 매체 성과</h2><p class="panel-subtitle">월요일–일요일 기준 · 직전 주차 대비 증감률 표시</p></div><div class="weekly-ga-heading-actions"><div class="time-toggle test-report-controls" role="group" aria-label="주차별 매체 성과 사업부"><button class="active" type="button" data-weekly-media-unit="all" aria-pressed="true">전체</button><button type="button" data-weekly-media-unit="MKT" aria-pressed="false">MKT</button><button type="button" data-weekly-media-unit="PERF" aria-pressed="false">PERF</button></div><span id="campaign-weekly-period" class="updated-at">선택 기간</span></div></div>
+              <div class="table-wrap"><table class="media-weekly-table"><thead><tr><th>주차</th><th>광고비</th><th>노출</th><th>클릭</th><th>CTR</th><th>구매</th><th>매출</th><th>ROAS</th></tr></thead><tbody id="campaign-media-weekly-body"><tr><td colspan="8" class="empty-state">주차별 데이터를 불러오는 중…</td></tr></tbody></table></div>
             </article>
 
             <article class="panel media-daily-panel">
@@ -268,6 +289,21 @@
               <div><p class="section-number">CAMPAIGN CREATIVE LIBRARY</p><h2>소재</h2><p class="panel-subtitle">선택한 캠페인에 이미지를 등록하고 소재 라이브러리로 관리합니다.</p></div>
               <button id="creative-upload-open" class="creative-upload-open" type="button">업로드</button>
             </div>
+            <section id="campaign-creative-performance" class="panel sales-creative-panel" hidden aria-labelledby="campaign-creative-title">
+              <div class="panel-heading">
+                <div><h2 id="campaign-creative-title">소재별 성과</h2><p id="campaign-creative-status" class="panel-subtitle" role="status"></p></div>
+                <a id="campaign-creative-source" class="campaign-source-note" target="_blank" rel="noopener noreferrer" hidden>게재보고서</a>
+              </div>
+              <div class="table-wrap">
+                <table class="sales-creative-table" aria-labelledby="campaign-creative-title">
+                  <thead>
+                    <tr class="media-group-head"><th colspan="4" scope="colgroup" class="attribute-group">소재</th><th colspan="9" scope="colgroup" class="media-metric-group">매체 데이터</th><th colspan="4" scope="colgroup" class="purchase-group">구매 데이터</th><th colspan="3" scope="colgroup" class="ga-conversion-group">GA 전환 데이터</th></tr>
+                    <tr><th scope="col">이미지</th><th scope="col">캠페인</th><th scope="col">광고이름</th><th scope="col">기간</th><th scope="col">광고비</th><th scope="col">노출</th><th scope="col">클릭</th><th scope="col">조회</th><th scope="col">CPM</th><th scope="col">CPC</th><th scope="col">CPV</th><th scope="col">CTR</th><th scope="col">VTR</th><th scope="col">구매수</th><th scope="col">총수익</th><th scope="col">CVR</th><th scope="col">ROAS</th><th scope="col">구매수</th><th scope="col">총수익</th><th scope="col">ROAS</th></tr>
+                  </thead>
+                  <tbody id="campaign-creative-performance-body"></tbody>
+                </table>
+              </div>
+            </section>
             <article class="panel creative-library-panel">
               <div class="panel-heading"><div><p class="section-number">CREATIVE LIBRARY</p><h2>캠페인 등록 소재</h2><p class="panel-subtitle">현재 선택한 캠페인에 연결된 이미지입니다.</p></div><span id="creative-count" class="updated-at">0개 소재</span></div>
               <div id="creative-library" class="creative-library"><p class="empty-state">캠페인을 선택해 주세요.</p></div>
@@ -319,6 +355,25 @@
       <section><h3>일자별 데이터</h3><div class="table-wrap"><table class="media-dialog-table"><thead><tr><th>일자</th><th>광고비</th><th>노출</th><th>클릭</th><th>조회</th><th>CPM</th><th>CPC</th><th>CPV</th><th>CTR</th><th>VTR</th><th>구매수</th><th>총수익</th><th data-report-cpo>CPO</th><th>CVR</th><th>ROAS</th></tr></thead><tbody id="media-dialog-daily-body"></tbody></table></div></section>
       <section><h3>광고소재별 데이터</h3><div class="table-wrap"><table id="media-dialog-creative-table" class="media-dialog-table sortable-creative-table"><thead><tr><th data-sort-key="adName"><button type="button">광고 이름</button></th><th data-sort-key="cost" aria-sort="descending"><button type="button">광고비</button></th><th data-sort-key="impressions"><button type="button">노출</button></th><th data-sort-key="clicks"><button type="button">클릭</button></th><th data-sort-key="views"><button type="button">조회</button></th><th data-sort-key="cpm"><button type="button">CPM</button></th><th data-sort-key="cpc"><button type="button">CPC</button></th><th class="metric-highlight" data-sort-key="cpv"><button type="button">CPV</button></th><th class="metric-highlight" data-sort-key="ctr"><button type="button">CTR</button></th><th data-sort-key="vtr"><button type="button">VTR</button></th><th data-sort-key="purchases"><button type="button">구매수</button></th><th data-sort-key="revenue"><button type="button">총수익</button></th><th data-report-cpo data-sort-key="cpo"><button type="button">CPO</button></th><th data-sort-key="cvr"><button type="button">CVR</button></th><th class="metric-highlight" data-sort-key="roas"><button type="button">ROAS</button></th></tr></thead><tbody id="media-dialog-creative-body"></tbody></table></div></section>
     </dialog>
+    <button id="campaign-chat-launcher" class="campaign-chat-launcher" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="campaign-chat">
+      <img src="assets/campaign-chat-icon.png" alt="" width="34" height="34">
+      <span>블랙야크 봇</span>
+    </button>
+    <dialog id="campaign-chat" class="campaign-chat" aria-labelledby="campaign-chat-title">
+      <header class="campaign-chat-header">
+        <div><h2 id="campaign-chat-title">블랙야크 봇</h2><p>통합용 raw 시트 · 매체별 매출 비교</p></div>
+        <button id="campaign-chat-close" type="button" aria-label="대화창 닫기">×</button>
+      </header>
+      <div id="campaign-chat-log" class="campaign-chat-log" role="log" aria-label="대화 내용" tabindex="0">
+        <p class="campaign-chat-message">캠페인과 두 기간을 알려주시면 매체 매출과 GA 매출을 비교해 드려요.</p>
+        <button id="campaign-chat-example" class="campaign-chat-example" type="button">Sales 11/1~15, 11/16~30 매체·GA 매출이 감소한 매체는?</button>
+      </div>
+      <form id="campaign-chat-form" class="campaign-chat-form">
+        <textarea id="campaign-chat-question" aria-label="성과 질문" placeholder="캠페인과 비교할 기간 입력" rows="2" maxlength="500" required></textarea>
+        <button id="campaign-chat-submit" type="submit">보내기</button>
+      </form>
+    </dialog>
     <script type="module" src="app.js"></script>
+    <script type="module" src="campaign-chat.js"></script>
   </body>
 </html>

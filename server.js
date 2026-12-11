@@ -4,7 +4,8 @@ import { getAvailableMedia, parseHistoryRows, parseMediaMixRows, parseMediaMixTa
 import { extname, join, normalize } from 'node:path';
 import { randomUUID, sign } from 'node:crypto';
 import { getCampaignYoy } from './campaign-yoy.js';
-import { classifyReportSources, createReportSource, reportMediaTable, reportOptions, reportSummary } from './campaign-workbook.js';
+import { classifyReportSources, compareCampaignRevenue, createReportSource, reportCampaignCreatives, reportForBrand, reportMediaProducts, reportMediaTable, reportOptions, reportOverview, reportSummary } from './campaign-workbook.js';
+import { parseCampaignQuestion } from './campaign-questions.js';
 import { createAccounts, createAuth } from './auth.js';
 
 function getPort(args = process.argv.slice(2), environment = process.env) {
@@ -39,6 +40,17 @@ const getCredentialsPath = () => process.env.GOOGLE_APPLICATION_CREDENTIALS || (
 const creativeDataRoot = process.env.DASHBOARD_UPLOAD_DIR || join(root, '.dashboard-data');
 const creativeImageRoot = join(creativeDataRoot, 'creatives');
 const creativeMetadataPath = join(creativeDataRoot, 'creatives.json');
+const creativePreviewRoot = join(root, '.dashboard-data', 'campaign-creative-preview');
+const creativePreviewFilename = /^[a-f0-9]{16}\.(?:jpe?g|png)$/;
+const creativeDecks = new Map([
+  ['Sales', '1JziKDGuZUi0LZlZEYp0N4rwQ57zNy7g8pXVD4NCnFOU'],
+  ['InvisibleWhite', '1s-jPg8bTtpPxNs0Ai1SQqmTv3WrqueSUbEv_JBJNQqo'],
+  ['Diafuse', '1d61VFxYv_5m21GVgGNE8XYBqZwrSkC78XeTHtVWlCkg'],
+  ['Skyweb', '1NJyTW_fIx1nPQt_MOSv8NLwqjvDGrUt218mnAKWFNDk'],
+  ['Stonemaster', '1k_NGT85xrqGx2eYfGsFDhUMDzo7YEiPM6LvVZcKUveM'],
+  ['Hima WSP', '1lcZaWrgI47oyXOtup0JgBQ-TbZZaz3Gs1QqLnmnKzu8'],
+  ['Toughshield', '1BoM2N6REsqhCwlbBxREzyxX14TTvk7Uw_QqA_tRy8OY'],
+]);
 const contentTypes = {
   '.css': 'text/css; charset=utf-8',
   '.html': 'text/html; charset=utf-8',
@@ -200,479 +212,18 @@ async function getCampaignFilters() {
 
 const getReportRecords = createReportSource(getGoogleAccessToken, campaignSheet.spreadsheetId);
 let mappedReport;
-async function getTestReport(filters) {
+async function getWorkbookCampaignReport(filters) {
   const records = await getReportRecords();
   if (mappedReport?.records !== records || mappedReport?.filters !== filters) {
-    mappedReport = { records, filters, report: { ...classifyReportSources(records.BY, records.BK, filters), skippedTabs: records.skippedTabs } };
+    const report = classifyReportSources(records.BY, records.BK, filters);
+    mappedReport = { records, filters, report: { ...report, skippedTabs: records.skippedTabs } };
   }
   return mappedReport.report;
 }
 
 const reportYesterday = () => new Date(Date.now() + 9 * 3600000 - 86400000).toISOString().slice(0, 10);
-
-async function getCampaignMediaTable({ campaign }) {
-  const filters = await getCampaignFilters();
-  const mediaHistory = (filters.historyRows ?? []).filter(row => campaign === 'all' || row.campaign === campaign);
-  const dateOrder = value => {
-    const match = String(value).match(/(\d{1,2})월\s*(\d{1,2})일/);
-    return match ? Number(match[1]) * 100 + Number(match[2]) : Number.MAX_SAFE_INTEGER;
-  };
-  const attributeMap = new Map();
-  filters.filterRows.filter(row => campaign === 'all' || row.campaign === campaign).forEach(row => {
-    const key = `${row.business}\u0000${row.campaign}\u0000${row.kpi}\u0000${row.mediaAdType}`;
-    const existing = attributeMap.get(key);
-    if (!existing) attributeMap.set(key, { ...row, target: { ...row.target } });
-    else {
-      if (dateOrder(row.operationStart) < dateOrder(existing.operationStart)) existing.operationStart = row.operationStart;
-      if (dateOrder(row.operationEnd) > dateOrder(existing.operationEnd)) existing.operationEnd = row.operationEnd;
-      Object.keys(existing.target).forEach(metric => { existing.target[metric] += row.target[metric]; });
-    }
-  });
-  const attributes = [...attributeMap.values()];
-  const kstParts = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date()).filter(part => part.type !== 'literal').map(part => [part.type, part.value]));
-  const todayUtc = new Date(Date.UTC(Number(kstParts.year), Number(kstParts.month) - 1, Number(kstParts.day)));
-  const yesterdayUtc = new Date(todayUtc.getTime() - 86400000);
-  const isoDate = date => date.toISOString().slice(0, 10);
-  const endDate = isoDate(yesterdayUtc);
-  const operationIso = value => {
-    const match = String(value).match(/(\d{1,2})월\s*(\d{1,2})일/);
-    if (!match) return endDate;
-    return `${kstParts.year}-${String(match[1]).padStart(2, '0')}-${String(match[2]).padStart(2, '0')}`;
-  };
-  const earliestOperationStart = attributes.map(row => operationIso(row.operationStart)).sort()[0] ?? endDate;
-  const startDate = earliestOperationStart > endDate ? endDate : earliestOperationStart;
-  const accessToken = await getGoogleAccessToken('https://www.googleapis.com/auth/bigquery.readonly');
-  const queryParameters = [
-    { name: 'campaign', parameterType: { type: 'STRING' }, parameterValue: { value: campaign } },
-    { name: 'start_date', parameterType: { type: 'DATE' }, parameterValue: { value: startDate } },
-    { name: 'end_date', parameterType: { type: 'DATE' }, parameterValue: { value: endDate } },
-  ];
-  const execute = async query => {
-    const response = await fetch('https://bigquery.googleapis.com/bigquery/v2/projects/planar-method-169102/queries', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query, useLegacySql: false, location: 'asia-northeast3', timeoutMs: 30000, parameterMode: 'NAMED', queryParameters }),
-    });
-    const result = await response.json();
-    if (!response.ok || result.errors?.length) throw new Error(`BigQuery 조회 실패 (${response.status}): ${result.errors?.[0]?.message ?? result.error?.message ?? '알 수 없는 오류'}`);
-    if (!result.jobComplete) throw new Error('BigQuery 조회 시간이 초과되었습니다.');
-    return result.rows ?? [];
-  };
-  const mediaQuery = `SELECT
-    CAST(datestamp AS STRING) AS metric_date,
-    COALESCE(campaign_name, '') AS campaign_name,
-    COALESCE(SUM(cost), 0) AS cost,
-    COALESCE(SUM(impression), 0) AS impressions,
-    COALESCE(SUM(click), 0) AS clicks,
-    COALESCE(SUM(CASE WHEN media = '메타' THEN video_3s_view ELSE view_count END), 0) AS views,
-    COALESCE(ad_creative_name, '') AS ad_name
-  FROM \`planar-method-169102.61217_blackyak.blackyak_media_data_view\`
-  WHERE datestamp BETWEEN @start_date AND @end_date
-    AND (@campaign = 'all' OR STRPOS(LOWER(COALESCE(campaign_name, '')), LOWER(@campaign)) > 0)
-  GROUP BY metric_date, campaign_name, ad_creative_name`;
-  const gaQuery = `WITH session_events AS (
-    SELECT
-      PARSE_DATE('%Y%m%d', _TABLE_SUFFIX) AS metric_date,
-      user_pseudo_id,
-      (SELECT value.int_value FROM UNNEST(event_params) WHERE key = 'ga_session_id') AS ga_session_id,
-      session_traffic_source_last_click.cross_channel_campaign.campaign_name AS event_campaign_name,
-      COALESCE(session_traffic_source_last_click.manual_campaign.term, collected_traffic_source.manual_term) AS event_term,
-      event_name,
-      ecommerce.purchase_revenue AS purchase_revenue
-    FROM \`planar-method-169102.analytics_496808362.events_*\`
-    WHERE _TABLE_SUFFIX BETWEEN FORMAT_DATE('%Y%m%d', @start_date) AND FORMAT_DATE('%Y%m%d', @end_date)
-  ), attributed AS (
-    SELECT
-      *,
-      COALESCE(event_campaign_name, MAX(event_campaign_name) OVER (PARTITION BY user_pseudo_id, ga_session_id)) AS campaign_name,
-      COALESCE(event_term, MAX(event_term) OVER (PARTITION BY user_pseudo_id, ga_session_id)) AS utm_term
-    FROM session_events
-  )
-  SELECT
-    CAST(metric_date AS STRING) AS metric_date,
-    COALESCE(campaign_name, '') AS campaign_name,
-    COALESCE(utm_term, '') AS utm_term,
-    COUNTIF(event_name = 'purchase') AS purchases,
-    COALESCE(SUM(IF(event_name = 'purchase', purchase_revenue, 0)), 0) AS revenue
-  FROM attributed
-  WHERE @campaign = 'all' OR STRPOS(COALESCE(campaign_name, ''), @campaign) > 0
-  GROUP BY metric_date, campaign_name, utm_term`;
-  const [mediaResult, gaResult] = await Promise.all([execute(mediaQuery), execute(gaQuery)]);
-  const mediaRows = mediaResult.map(row => ({ metricDate: row.f[0]?.v, campaignName: row.f[1]?.v ?? '', cost: Number(row.f[2]?.v ?? 0), impressions: Number(row.f[3]?.v ?? 0), clicks: Number(row.f[4]?.v ?? 0), views: Number(row.f[5]?.v ?? 0), adName: row.f[6]?.v ?? '' }));
-  const gaRows = gaResult.map(row => ({ metricDate: row.f[0]?.v, campaignName: row.f[1]?.v ?? '', utmTerm: row.f[2]?.v ?? '', purchases: Number(row.f[3]?.v ?? 0), revenue: Number(row.f[4]?.v ?? 0) }));
-  const platformNames = { YT: 'YouTube', MT: 'Meta', NV: 'Naver', GG: 'Google', TT: 'TikTok', TV: 'TV', TS: 'Toss' };
-  const matches = (label, campaignName) => (filters.mediaFilters[label] ?? []).some(needle => campaignName.toUpperCase().includes(needle));
-  const rows = attributes.map(attribute => {
-    const [platformCode, ...adTypeParts] = attribute.mediaAdType.split(' - ');
-    const rowStartDate = operationIso(attribute.operationStart);
-    const inCumulativePeriod = row => row.metricDate >= rowStartDate && row.metricDate <= endDate;
-    const media = mediaRows.filter(row => inCumulativePeriod(row) && matches(attribute.mediaAdType, row.campaignName)).reduce((sum, row) => ({ cost: sum.cost + row.cost, impressions: sum.impressions + row.impressions, clicks: sum.clicks + row.clicks, views: sum.views + row.views }), { cost: 0, impressions: 0, clicks: 0, views: 0 });
-    const ga = gaRows.filter(row => inCumulativePeriod(row) && matches(attribute.mediaAdType, row.campaignName)).reduce((sum, row) => ({ purchases: sum.purchases + row.purchases, revenue: sum.revenue + row.revenue }), { purchases: 0, revenue: 0 });
-    const target = {
-      ...attribute.target,
-      cpm: attribute.target.impressions ? attribute.target.cost / attribute.target.impressions * 1000 : 0,
-      cpc: attribute.target.clicks ? attribute.target.cost / attribute.target.clicks : 0,
-      cpv: attribute.target.views ? attribute.target.cost / attribute.target.views : 0,
-      ctr: attribute.target.impressions ? attribute.target.clicks / attribute.target.impressions * 100 : 0,
-      vtr: attribute.target.impressions ? attribute.target.views / attribute.target.impressions * 100 : 0,
-      cpo: attribute.target.purchases ? attribute.target.cost / attribute.target.purchases : 0,
-      cvr: attribute.target.clicks ? attribute.target.purchases / attribute.target.clicks * 100 : 0,
-      roas: attribute.target.cost ? attribute.target.revenue / attribute.target.cost * 100 : 0,
-    };
-    return {
-      business: attribute.business,
-      kpi: attribute.kpi,
-      platform: platformNames[platformCode] ?? platformCode,
-      media: adTypeParts.join(' - ') || attribute.mediaAdType,
-      mediaAdType: attribute.mediaAdType,
-      operationStart: attribute.operationStart,
-      operationEnd: attribute.operationEnd,
-      target,
-      ...media,
-      ...ga,
-      cpm: media.impressions ? media.cost / media.impressions * 1000 : 0,
-      cpc: media.clicks ? media.cost / media.clicks : 0,
-      cpv: media.views ? media.cost / media.views : 0,
-      ctr: media.impressions ? media.clicks / media.impressions * 100 : 0,
-      vtr: media.impressions ? media.views / media.impressions * 100 : 0,
-      cpo: ga.purchases ? media.cost / ga.purchases : 0,
-      cvr: media.clicks ? ga.purchases / media.clicks * 100 : 0,
-      roas: media.cost ? ga.revenue / media.cost * 100 : 0,
-    };
-  });
-  const priorities = {
-    business: { MKT: 0, PERF: 1 },
-    kpi: { '도달': 0, '조회': 1, '트래픽': 2, '전환': 3 },
-    platform: { YouTube: 0, Meta: 1, Naver: 2 },
-  };
-  rows.sort((a, b) => (priorities.business[a.business] ?? 99) - (priorities.business[b.business] ?? 99)
-    || (priorities.kpi[a.kpi] ?? 99) - (priorities.kpi[b.kpi] ?? 99)
-    || (priorities.platform[a.platform] ?? 99) - (priorities.platform[b.platform] ?? 99)
-    || dateOrder(a.operationStart) - dateOrder(b.operationStart)
-    || a.media.localeCompare(b.media, 'ko'));
-  const inclusiveDays = (start, end) => Math.max(0, Math.floor((new Date(`${end}T00:00:00Z`) - new Date(`${start}T00:00:00Z`)) / 86400000) + 1);
-  const businessProgress = ['MKT', 'PERF'].map(business => {
-    const businessAttributes = attributes.filter(row => row.business === business);
-    const businessRows = rows.filter(row => row.business === business);
-    const operationStarts = businessAttributes.map(row => operationIso(row.operationStart)).sort();
-    const operationEnds = businessAttributes.map(row => operationIso(row.operationEnd)).sort();
-    const overallStart = operationStarts[0] ?? endDate;
-    const overallEnd = operationEnds.at(-1) ?? endDate;
-    const firstLiveDate = mediaRows
-      .filter(mediaRow => mediaRow.impressions > 0 && businessAttributes.some(attribute => mediaRow.metricDate >= operationIso(attribute.operationStart) && matches(attribute.mediaAdType, mediaRow.campaignName)))
-      .map(row => row.metricDate).sort()[0] ?? null;
-    const elapsedEnd = endDate < overallEnd ? endDate : overallEnd;
-    const totalDays = inclusiveDays(overallStart, overallEnd);
-    const elapsedDays = firstLiveDate ? inclusiveDays(firstLiveDate > overallStart ? firstLiveDate : overallStart, elapsedEnd) : 0;
-    const gaBusiness = gaRows.filter(row => row.metricDate >= overallStart && row.metricDate <= endDate && row.campaignName.toUpperCase().includes(business)).reduce((sum, row) => ({ purchases: sum.purchases + row.purchases, revenue: sum.revenue + row.revenue }), { purchases: 0, revenue: 0 });
-    const actual = businessRows.reduce((sum, row) => ({ cost: sum.cost + row.cost, impressions: sum.impressions + row.impressions, clicks: sum.clicks + row.clicks, views: sum.views + row.views, purchases: gaBusiness.purchases, revenue: gaBusiness.revenue }), { cost: 0, impressions: 0, clicks: 0, views: 0, purchases: 0, revenue: 0 });
-    const target = businessRows.reduce((sum, row) => ({ cost: sum.cost + row.target.cost, impressions: sum.impressions + row.target.impressions, clicks: sum.clicks + row.target.clicks, views: sum.views + row.target.views, purchases: sum.purchases + row.target.purchases, revenue: sum.revenue + row.target.revenue }), { cost: 0, impressions: 0, clicks: 0, views: 0, purchases: 0, revenue: 0 });
-    const rates = Object.fromEntries(Object.keys(actual).map(metric => [metric, target[metric] ? actual[metric] / target[metric] * 100 : 0]));
-    return { business, overallStart, overallEnd, firstLiveDate, dateProgress: totalDays ? Math.min(100, elapsedDays / totalDays * 100) : 0, actual, target, rates };
-  });
-  const mondayOf = value => {
-    const date = new Date(`${value}T00:00:00Z`);
-    const day = date.getUTCDay();
-    date.setUTCDate(date.getUTCDate() - (day === 0 ? 6 : day - 1));
-    return isoDate(date);
-  };
-  const dailyMap = new Map();
-  const mediaDailyMap = new Map();
-  const mediaCreativeMap = new Map();
-  const dailyRow = (metricDate, business) => {
-    const key = `${metricDate}\u0000${business}`;
-    if (!dailyMap.has(key)) dailyMap.set(key, { metricDate, business, cost: 0, impressions: 0, clicks: 0, views: 0, purchases: 0, revenue: 0 });
-    return dailyMap.get(key);
-  };
-  attributes.forEach(attribute => {
-    const rowStartDate = operationIso(attribute.operationStart);
-    const [platformCode, ...adTypeParts] = attribute.mediaAdType.split(' - ');
-    const mediaDailyRow = metricDate => {
-      const key = `${metricDate}\u0000${attribute.business}\u0000${attribute.kpi}\u0000${attribute.mediaAdType}`;
-      if (!mediaDailyMap.has(key)) mediaDailyMap.set(key, { metricDate, business: attribute.business, kpi: attribute.kpi, platform: platformNames[platformCode] ?? platformCode, media: adTypeParts.join(' - ') || attribute.mediaAdType, mediaAdType: attribute.mediaAdType, cost: 0, impressions: 0, clicks: 0, views: 0, purchases: 0, revenue: 0 });
-      return mediaDailyMap.get(key);
-    };
-    mediaRows.filter(row => row.metricDate >= rowStartDate && row.metricDate <= endDate && matches(attribute.mediaAdType, row.campaignName)).forEach(row => {
-      const daily = dailyRow(row.metricDate, attribute.business);
-      daily.cost += row.cost;
-      daily.impressions += row.impressions;
-      daily.clicks += row.clicks;
-      daily.views += row.views;
-      const mediaDaily = mediaDailyRow(row.metricDate);
-      mediaDaily.cost += row.cost;
-      mediaDaily.impressions += row.impressions;
-      mediaDaily.clicks += row.clicks;
-      mediaDaily.views += row.views;
-      const creativeKey = `${attribute.business}\u0000${attribute.kpi}\u0000${attribute.mediaAdType}\u0000${row.adName || '미분류 소재'}`;
-      if (!mediaCreativeMap.has(creativeKey)) mediaCreativeMap.set(creativeKey, { business: attribute.business, kpi: attribute.kpi, mediaAdType: attribute.mediaAdType, operationStart: attribute.operationStart, adName: row.adName || '미분류 소재', cost: 0, impressions: 0, clicks: 0, views: 0, purchases: 0, revenue: 0 });
-      const creative = mediaCreativeMap.get(creativeKey);
-      creative.cost += row.cost;
-      creative.impressions += row.impressions;
-      creative.clicks += row.clicks;
-      creative.views += row.views;
-    });
-    gaRows.filter(row => row.metricDate >= rowStartDate && row.metricDate <= endDate && matches(attribute.mediaAdType, row.campaignName)).forEach(row => {
-      const mediaDaily = mediaDailyRow(row.metricDate);
-      mediaDaily.purchases += row.purchases;
-      mediaDaily.revenue += row.revenue;
-    });
-  });
-  businessProgress.forEach(item => {
-    gaRows.filter(row => row.metricDate >= item.overallStart && row.metricDate <= endDate && row.campaignName.toUpperCase().includes(item.business)).forEach(row => {
-      const daily = dailyRow(row.metricDate, item.business);
-      daily.purchases += row.purchases;
-      daily.revenue += row.revenue;
-    });
-  });
-  mediaCreativeMap.forEach(creative => {
-    const matchingTerm = creative.adName.split('(')[0].trim();
-    if (!matchingTerm || creative.adName === '미분류 소재') return;
-    gaRows.filter(row => row.metricDate >= operationIso(creative.operationStart) && row.metricDate <= endDate && matches(creative.mediaAdType, row.campaignName) && row.utmTerm.trim() === matchingTerm).forEach(row => {
-      creative.purchases += row.purchases;
-      creative.revenue += row.revenue;
-    });
-  });
-  const dailyMedia = [...dailyMap.values()].filter(row => row.cost || row.impressions || row.clicks || row.views || row.purchases || row.revenue).map(row => ({
-    ...row,
-    cpm: row.impressions ? row.cost / row.impressions * 1000 : 0,
-    cpc: row.clicks ? row.cost / row.clicks : 0,
-    cpv: row.views ? row.cost / row.views : 0,
-    ctr: row.impressions ? row.clicks / row.impressions * 100 : 0,
-    vtr: row.impressions ? row.views / row.impressions * 100 : 0,
-    cpo: row.purchases ? row.cost / row.purchases : 0,
-    cvr: row.clicks ? row.purchases / row.clicks * 100 : 0,
-    roas: row.cost ? row.revenue / row.cost * 100 : 0,
-  })).sort((a, b) => a.metricDate.localeCompare(b.metricDate) || a.business.localeCompare(b.business));
-  const mediaDaily = [...mediaDailyMap.values()].filter(row => row.cost || row.impressions || row.clicks || row.views || row.purchases || row.revenue).sort((a, b) => a.metricDate.localeCompare(b.metricDate) || a.mediaAdType.localeCompare(b.mediaAdType, 'ko'));
-  const mediaCreative = [...mediaCreativeMap.values()].filter(row => row.cost || row.impressions || row.clicks || row.views).sort((a, b) => b.cost - a.cost || a.adName.localeCompare(b.adName, 'ko'));
-  const weeklyMap = new Map();
-  dailyMedia.forEach(row => {
-    const weekStart = mondayOf(row.metricDate);
-    const key = `${weekStart}\u0000${row.business}`;
-    if (!weeklyMap.has(key)) weeklyMap.set(key, { weekStart, business: row.business, cost: 0, impressions: 0, clicks: 0, purchases: 0, revenue: 0 });
-    const weekly = weeklyMap.get(key);
-    ['cost', 'impressions', 'clicks', 'purchases', 'revenue'].forEach(metric => { weekly[metric] += row[metric]; });
-  });
-  const weeklyMedia = [...weeklyMap.values()].map(row => ({ ...row, ctr: row.impressions ? row.clicks / row.impressions * 100 : 0, roas: row.cost ? row.revenue / row.cost * 100 : 0 })).sort((a, b) => b.weekStart.localeCompare(a.weekStart) || a.business.localeCompare(b.business));
-  const weeklyTotal = businessProgress.reduce((total, item) => {
-    Object.keys(total).forEach(metric => { total[metric] += item.actual[metric]; });
-    return total;
-  }, { cost: 0, impressions: 0, clicks: 0, purchases: 0, revenue: 0 });
-  weeklyTotal.ctr = weeklyTotal.impressions ? weeklyTotal.clicks / weeklyTotal.impressions * 100 : 0;
-  weeklyTotal.roas = weeklyTotal.cost ? weeklyTotal.revenue / weeklyTotal.cost * 100 : 0;
-  return { campaign, startDate, endDate, rows, businessProgress, weeklyMedia, weeklyTotal, dailyMedia, mediaDaily, mediaCreative, mediaHistory };
-}
-
-async function getCampaignMediaMetrics({ campaign, business, mediaAdTypes, mediaNeedles, startDate, endDate }) {
-  const accessToken = await getGoogleAccessToken('https://www.googleapis.com/auth/bigquery.readonly');
-  const queryParameters = [
-    { name: 'campaign', parameterType: { type: 'STRING' }, parameterValue: { value: campaign } },
-    { name: 'business', parameterType: { type: 'STRING' }, parameterValue: { value: business } },
-    { name: 'media_needles', parameterType: { type: 'ARRAY', arrayType: { type: 'STRING' } }, parameterValue: { arrayValues: mediaNeedles.map(value => ({ value })) } },
-    { name: 'start_date', parameterType: { type: 'DATE' }, parameterValue: { value: startDate } },
-    { name: 'end_date', parameterType: { type: 'DATE' }, parameterValue: { value: endDate } },
-  ];
-  const executeQuery = async queryText => {
-    const queryResponse = await fetch('https://bigquery.googleapis.com/bigquery/v2/projects/planar-method-169102/queries', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        query: queryText,
-        useLegacySql: false,
-        location: 'asia-northeast3',
-        timeoutMs: 30000,
-        parameterMode: 'NAMED',
-        queryParameters,
-      }),
-    });
-    const queryResult = await queryResponse.json();
-    if (!queryResponse.ok || queryResult.errors?.length) {
-      throw new Error(`BigQuery 조회 실패 (${queryResponse.status}): ${queryResult.errors?.[0]?.message ?? queryResult.error?.message ?? '알 수 없는 오류'}`);
-    }
-    if (!queryResult.jobComplete) throw new Error('BigQuery 조회 시간이 초과되었습니다.');
-    return queryResult;
-  };
-  const query = `WITH media_daily AS (
-    SELECT
-      datestamp AS metric_date,
-      COALESCE(SUM(impression), 0) AS impressions,
-      COALESCE(SUM(click), 0) AS clicks,
-      COALESCE(SUM(CASE WHEN media = '메타' THEN video_3s_view ELSE view_count END), 0) AS views,
-      COALESCE(SUM(cost), 0) AS cost
-    FROM \`planar-method-169102.61217_blackyak.blackyak_media_data_view\`
-    WHERE datestamp BETWEEN @start_date AND @end_date
-      AND (@campaign = 'all' OR STRPOS(LOWER(campaign_name), LOWER(@campaign)) > 0)
-      AND (@business = 'all' OR STRPOS(UPPER(campaign_name), @business) > 0)
-      AND EXISTS (
-        SELECT 1 FROM UNNEST(@media_needles) AS media_needle
-        WHERE STRPOS(UPPER(COALESCE(campaign_name, '')), media_needle) > 0
-      )
-    GROUP BY metric_date
-  ), ga_daily AS (
-    SELECT
-      PARSE_DATE('%Y%m%d', _TABLE_SUFFIX) AS metric_date,
-      COUNT(DISTINCT IF(
-        (SELECT value.int_value FROM UNNEST(event_params) WHERE key = 'ga_session_id') IS NULL,
-        NULL,
-        CONCAT(user_pseudo_id, '-', CAST((SELECT value.int_value FROM UNNEST(event_params) WHERE key = 'ga_session_id') AS STRING))
-      )) AS sessions,
-      COUNT(DISTINCT user_pseudo_id) AS users,
-      COUNTIF(event_name = 'purchase') AS purchases,
-      COALESCE(SUM(IF(event_name = 'purchase', ecommerce.purchase_revenue, 0)), 0) AS revenue
-    FROM \`planar-method-169102.analytics_496808362.events_*\`
-    WHERE _TABLE_SUFFIX BETWEEN FORMAT_DATE('%Y%m%d', @start_date) AND FORMAT_DATE('%Y%m%d', @end_date)
-      AND (@campaign = 'all' OR STRPOS(COALESCE(session_traffic_source_last_click.cross_channel_campaign.campaign_name, ''), @campaign) > 0)
-      AND (@business = 'all' OR STRPOS(UPPER(COALESCE(session_traffic_source_last_click.cross_channel_campaign.campaign_name, '')), @business) > 0)
-      AND EXISTS (
-        SELECT 1 FROM UNNEST(@media_needles) AS media_needle
-        WHERE STRPOS(UPPER(COALESCE(session_traffic_source_last_click.cross_channel_campaign.campaign_name, '')), media_needle) > 0
-      )
-    GROUP BY metric_date
-  ), ga_totals AS (
-    SELECT
-      COUNT(DISTINCT IF(
-        (SELECT value.int_value FROM UNNEST(event_params) WHERE key = 'ga_session_id') IS NULL,
-        NULL,
-        CONCAT(user_pseudo_id, '-', CAST((SELECT value.int_value FROM UNNEST(event_params) WHERE key = 'ga_session_id') AS STRING))
-      )) AS sessions,
-      COUNT(DISTINCT user_pseudo_id) AS users
-    FROM \`planar-method-169102.analytics_496808362.events_*\`
-    WHERE _TABLE_SUFFIX BETWEEN FORMAT_DATE('%Y%m%d', @start_date) AND FORMAT_DATE('%Y%m%d', @end_date)
-      AND (@campaign = 'all' OR STRPOS(COALESCE(session_traffic_source_last_click.cross_channel_campaign.campaign_name, ''), @campaign) > 0)
-      AND (@business = 'all' OR STRPOS(UPPER(COALESCE(session_traffic_source_last_click.cross_channel_campaign.campaign_name, '')), @business) > 0)
-      AND EXISTS (
-        SELECT 1 FROM UNNEST(@media_needles) AS media_needle
-        WHERE STRPOS(UPPER(COALESCE(session_traffic_source_last_click.cross_channel_campaign.campaign_name, '')), media_needle) > 0
-      )
-  ), dates AS (
-    SELECT metric_date FROM UNNEST(GENERATE_DATE_ARRAY(@start_date, @end_date)) AS metric_date
-  )
-  SELECT
-    CAST(dates.metric_date AS STRING) AS metric_date,
-    COALESCE(impressions, 0) AS impressions,
-    COALESCE(clicks, 0) AS clicks,
-    COALESCE(views, 0) AS views,
-    COALESCE(cost, 0) AS cost,
-    COALESCE(purchases, 0) AS purchases,
-    COALESCE(revenue, 0) AS revenue,
-    COALESCE(ga_daily.sessions, 0) AS sessions,
-    COALESCE(ga_daily.users, 0) AS users,
-    COALESCE(ga_totals.sessions, 0) AS total_sessions,
-    COALESCE(ga_totals.users, 0) AS total_users
-  FROM dates
-  LEFT JOIN media_daily USING (metric_date)
-  LEFT JOIN ga_daily USING (metric_date)
-  CROSS JOIN ga_totals
-  ORDER BY metric_date`;
-  const queryResult = await executeQuery(query);
-
-  const trend = (queryResult.rows ?? []).map(row => {
-    const values = row.f;
-    const item = {
-      date: values[0]?.v,
-      impressions: Number(values[1]?.v ?? 0),
-      clicks: Number(values[2]?.v ?? 0),
-      views: Number(values[3]?.v ?? 0),
-      cost: Number(values[4]?.v ?? 0),
-      conversions: Number(values[5]?.v ?? 0),
-      revenue: Number(values[6]?.v ?? 0),
-      sessions: Number(values[7]?.v ?? 0),
-      users: Number(values[8]?.v ?? 0),
-    };
-    return {
-      ...item,
-      cpm: item.impressions ? item.cost / item.impressions * 1000 : 0,
-      ctr: item.impressions ? item.clicks / item.impressions * 100 : 0,
-      cpv: item.views ? item.cost / item.views : 0,
-      purchaseRate: item.clicks ? item.conversions / item.clicks * 100 : 0,
-      cpo: item.conversions ? item.cost / item.conversions : 0,
-      roas: item.cost ? item.revenue / item.cost * 100 : 0,
-    };
-  });
-  const totals = trend.reduce((sum, item) => {
-    ['impressions', 'clicks', 'views', 'cost', 'conversions', 'revenue'].forEach(key => { sum[key] += item[key]; });
-    return sum;
-  }, { impressions: 0, clicks: 0, views: 0, cost: 0, conversions: 0, revenue: 0 });
-  const metrics = {
-    ...totals,
-    sessions: Number(queryResult.rows?.[0]?.f?.[9]?.v ?? 0),
-    users: Number(queryResult.rows?.[0]?.f?.[10]?.v ?? 0),
-    cpm: totals.impressions ? totals.cost / totals.impressions * 1000 : 0,
-    ctr: totals.impressions ? totals.clicks / totals.impressions * 100 : 0,
-    cpv: totals.views ? totals.cost / totals.views : 0,
-    purchaseRate: totals.clicks ? totals.conversions / totals.clicks * 100 : 0,
-    cpo: totals.conversions ? totals.cost / totals.conversions : 0,
-    roas: totals.cost ? totals.revenue / totals.cost * 100 : 0,
-  };
-  const weeklyQuery = `WITH filtered AS (
-    SELECT
-      DATE_TRUNC(PARSE_DATE('%Y%m%d', _TABLE_SUFFIX), WEEK(MONDAY)) AS week_start,
-      CASE
-        WHEN STRPOS(UPPER(COALESCE(session_traffic_source_last_click.cross_channel_campaign.campaign_name, '')), 'MKT') > 0 THEN 'MKT'
-        WHEN STRPOS(UPPER(COALESCE(session_traffic_source_last_click.cross_channel_campaign.campaign_name, '')), 'PERF') > 0 THEN 'PERF'
-        ELSE '기타'
-      END AS business_unit,
-      user_pseudo_id,
-      (SELECT value.int_value FROM UNNEST(event_params) WHERE key = 'ga_session_id') AS ga_session_id,
-      event_timestamp,
-      event_name,
-      ecommerce.purchase_revenue AS purchase_revenue
-    FROM \`planar-method-169102.analytics_496808362.events_*\`
-    WHERE _TABLE_SUFFIX BETWEEN FORMAT_DATE('%Y%m%d', DATE_SUB(DATE_TRUNC(@start_date, WEEK(MONDAY)), INTERVAL 7 DAY)) AND FORMAT_DATE('%Y%m%d', @end_date)
-      AND (@campaign = 'all' OR STRPOS(COALESCE(session_traffic_source_last_click.cross_channel_campaign.campaign_name, ''), @campaign) > 0)
-      AND (
-        PARSE_DATE('%Y%m%d', _TABLE_SUFFIX) < DATE_TRUNC(@start_date, WEEK(MONDAY))
-        OR PARSE_DATE('%Y%m%d', _TABLE_SUFFIX) >= @start_date
-      )
-  ), sessions AS (
-    SELECT
-      week_start,
-      business_unit,
-      user_pseudo_id,
-      ga_session_id,
-      SAFE_DIVIDE(MAX(event_timestamp) - MIN(event_timestamp), 1000000) AS session_duration,
-      COUNTIF(event_name = 'scroll') AS scrolls,
-      LOGICAL_OR(event_name IN ('first_visit', 'first_open')) AS is_new_user,
-      COUNTIF(event_name = 'add_to_cart') AS carts,
-      COUNTIF(event_name = 'purchase') AS purchases,
-      COALESCE(SUM(IF(event_name = 'purchase', purchase_revenue, 0)), 0) AS revenue
-    FROM filtered
-    GROUP BY week_start, business_unit, user_pseudo_id, ga_session_id
-  ), weekly AS (
-    SELECT
-      IF(GROUPING(business_unit) = 1, 'combined', 'business') AS view_mode,
-      IF(GROUPING(business_unit) = 1, '', business_unit) AS business,
-      week_start,
-      COUNTIF(ga_session_id IS NOT NULL) AS sessions,
-      AVG(IF(ga_session_id IS NULL, NULL, session_duration)) AS avg_duration,
-      SUM(scrolls) AS scrolls,
-      COUNT(DISTINCT user_pseudo_id) AS users,
-      COUNT(DISTINCT IF(is_new_user, user_pseudo_id, NULL)) AS new_users,
-      SUM(carts) AS carts,
-      SUM(purchases) AS purchases,
-      SUM(revenue) AS revenue
-    FROM sessions
-    GROUP BY GROUPING SETS ((week_start), (week_start, business_unit))
-  )
-  SELECT view_mode, business, CAST(week_start AS STRING), sessions, COALESCE(avg_duration, 0), scrolls, users, new_users, carts, purchases, revenue
-  FROM weekly
-  ORDER BY week_start, view_mode, business`;
-  const weeklyResult = await executeQuery(weeklyQuery);
-  const weeklyGa = (weeklyResult.rows ?? []).map(row => ({
-    viewMode: row.f[0]?.v,
-    business: row.f[1]?.v,
-    weekStart: row.f[2]?.v,
-    sessions: Number(row.f[3]?.v ?? 0),
-    duration: Math.round(Number(row.f[4]?.v ?? 0)),
-    scrolls: Number(row.f[5]?.v ?? 0),
-    users: Number(row.f[6]?.v ?? 0),
-    newUsers: Number(row.f[7]?.v ?? 0),
-    carts: Number(row.f[8]?.v ?? 0),
-    purchases: Number(row.f[9]?.v ?? 0),
-    revenue: Number(row.f[10]?.v ?? 0),
-  }));
-  return { metrics, trend, weeklyGa };
-}
+const isCalendarDate = value => /^\d{4}-\d{2}-\d{2}$/.test(value ?? '') && Number.isFinite(Date.parse(value))
+  && new Date(value).toISOString().slice(0, 10) === value;
 
 async function getOverviewMetrics({ business, startDate, endDate, useGaTotalRevenue = false }) {
   const accessToken = await getGoogleAccessToken('https://www.googleapis.com/auth/bigquery.readonly');
@@ -790,98 +341,6 @@ async function getOverviewMetrics({ business, startDate, endDate, useGaTotalReve
   };
   const channels = channelRows.map(row => ({ channel: row.f[0]?.v ?? '미분류', cost: Number(row.f[1]?.v ?? 0) }));
   return { metrics, trend, channels };
-}
-
-async function getMediaProductReport({ business, startDate, endDate }) {
-  const accessToken = await getGoogleAccessToken('https://www.googleapis.com/auth/bigquery.readonly');
-  const detailQuery = `SELECT
-      IF(STRPOS(UPPER(COALESCE(campaign_name, '')), 'MKT') > 0, 'MKT', 'PERF') AS business,
-      COALESCE(media, '미분류') AS media,
-      COALESCE(NULLIF(campaign_type, ''), '기타') AS product,
-      COALESCE(SUM(source.cost), 0) AS cost,
-      COALESCE(SUM(source.impression), 0) AS impressions,
-      COALESCE(SUM(source.click), 0) AS clicks,
-      COALESCE(SUM(CASE WHEN source.media = '메타' THEN source.video_3s_view ELSE source.view_count END), 0) AS views
-    FROM \`planar-method-169102.61217_blackyak.blackyak_media_data_view\` AS source
-    WHERE datestamp BETWEEN @start_date AND @end_date
-      AND (@business = 'all' OR IF(STRPOS(UPPER(COALESCE(campaign_name, '')), 'MKT') > 0, 'MKT', 'PERF') = @business)
-    GROUP BY business, media, product
-    HAVING SUM(COALESCE(source.impression, 0)) > 0 OR SUM(COALESCE(source.click, 0)) > 0 OR SUM(COALESCE(source.cost, 0)) > 0
-    ORDER BY cost DESC`;
-  const dailyQuery = `SELECT
-      CAST(datestamp AS STRING) AS metric_date,
-      COALESCE(media, '미분류') AS media,
-      COALESCE(SUM(source.cost), 0) AS cost,
-      COALESCE(SUM(source.impression), 0) AS impressions,
-      COALESCE(SUM(source.click), 0) AS clicks,
-      COALESCE(SUM(CASE WHEN source.media = '메타' THEN source.video_3s_view ELSE source.view_count END), 0) AS views
-    FROM \`planar-method-169102.61217_blackyak.blackyak_media_data_view\` AS source
-    WHERE datestamp BETWEEN @start_date AND @end_date
-      AND (@business = 'all' OR IF(STRPOS(UPPER(COALESCE(campaign_name, '')), 'MKT') > 0, 'MKT', 'PERF') = @business)
-    GROUP BY metric_date, media
-    ORDER BY metric_date, media`;
-  const gaDailyQuery = `WITH ga_events AS (
-    SELECT
-      PARSE_DATE('%Y%m%d', _TABLE_SUFFIX) AS metric_date,
-      LOWER(COALESCE(session_traffic_source_last_click.cross_channel_campaign.source, '')) AS session_source,
-      COALESCE(session_traffic_source_last_click.cross_channel_campaign.campaign_name, '') AS campaign_name,
-      event_name,
-      ecommerce.purchase_revenue AS purchase_revenue
-    FROM \`planar-method-169102.analytics_496808362.events_*\`
-    WHERE _TABLE_SUFFIX BETWEEN FORMAT_DATE('%Y%m%d', @start_date) AND FORMAT_DATE('%Y%m%d', @end_date)
-  ), classified AS (
-    SELECT
-      metric_date,
-      CASE
-        WHEN STRPOS(session_source, 'navergfa') > 0 THEN '네이버 GFA'
-        WHEN STRPOS(session_source, 'naver') > 0 THEN '네이버 SA'
-        WHEN STRPOS(session_source, 'google') > 0 OR STRPOS(session_source, 'youtube') > 0 THEN '구글'
-        WHEN STRPOS(session_source, 'meta') > 0 THEN '메타'
-        WHEN STRPOS(session_source, 'criteo') > 0 THEN '크리테오'
-        ELSE NULL
-      END AS media,
-      IF(STRPOS(UPPER(campaign_name), 'MKT') > 0, 'MKT', 'PERF') AS business,
-      event_name,
-      purchase_revenue
-    FROM ga_events
-  )
-  SELECT
-    CAST(metric_date AS STRING) AS metric_date,
-    media,
-    COUNTIF(event_name = 'purchase') AS purchases,
-    COALESCE(SUM(IF(event_name = 'purchase', purchase_revenue, 0)), 0) AS revenue
-  FROM classified
-  WHERE media IS NOT NULL AND (@business = 'all' OR business = @business)
-  GROUP BY metric_date, media
-  ORDER BY metric_date, media`;
-  const queryParameters = [
-    { name: 'business', parameterType: { type: 'STRING' }, parameterValue: { value: business } },
-    { name: 'start_date', parameterType: { type: 'DATE' }, parameterValue: { value: startDate } },
-    { name: 'end_date', parameterType: { type: 'DATE' }, parameterValue: { value: endDate } },
-  ];
-  const execute = async query => {
-    const queryResponse = await fetch('https://bigquery.googleapis.com/bigquery/v2/projects/planar-method-169102/queries', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query, useLegacySql: false, location: 'asia-northeast3', timeoutMs: 30000, parameterMode: 'NAMED', queryParameters }),
-    });
-    const result = await queryResponse.json();
-    if (!queryResponse.ok || result.errors?.length) throw new Error(`BigQuery 조회 실패 (${queryResponse.status}): ${result.errors?.[0]?.message ?? result.error?.message ?? '알 수 없는 오류'}`);
-    if (!result.jobComplete) throw new Error('BigQuery 조회 시간이 초과되었습니다.');
-    return result.rows ?? [];
-  };
-  const [detailRows, dailyRows, gaDailyRows] = await Promise.all([execute(detailQuery), execute(dailyQuery), execute(gaDailyQuery)]);
-  const rows = detailRows.map(row => ({
-    business: row.f[0]?.v ?? 'PERF', media: row.f[1]?.v ?? '미분류', product: row.f[2]?.v ?? '기타',
-    cost: Number(row.f[3]?.v ?? 0), impressions: Number(row.f[4]?.v ?? 0), clicks: Number(row.f[5]?.v ?? 0), views: Number(row.f[6]?.v ?? 0),
-  }));
-  const daily = dailyRows.map(row => ({
-    date: row.f[0]?.v, media: row.f[1]?.v ?? '미분류', cost: Number(row.f[2]?.v ?? 0), impressions: Number(row.f[3]?.v ?? 0), clicks: Number(row.f[4]?.v ?? 0), views: Number(row.f[5]?.v ?? 0),
-  }));
-  const gaDaily = gaDailyRows.map(row => ({
-    date: row.f[0]?.v, media: row.f[1]?.v, purchases: Number(row.f[2]?.v ?? 0), revenue: Number(row.f[3]?.v ?? 0),
-  }));
-  return { rows, daily, gaDaily };
 }
 
 async function getGaDetailData({ business, startDate, endDate, useGaTotalRevenue = false }) {
@@ -1047,6 +506,37 @@ const server = createServer(async (request, response) => {
     json(405, { error: '허용되지 않은 요청입니다.' });
     return;
   }
+  if (pathname === '/api/campaign-question') {
+    if (request.method !== 'POST') {
+      json(405, { error: '허용되지 않은 요청입니다.' });
+      return;
+    }
+    let body;
+    try { body = await readJsonBody(request, 4096); }
+    catch { json(400, { error: '질문을 확인해 주세요.' }); return; }
+    const question = typeof body?.question === 'string' ? body.question.trim() : '';
+    if (!question || question.length > 500) {
+      json(400, { error: '질문은 1~500자로 입력해 주세요.' });
+      return;
+    }
+    try {
+      const report = await getWorkbookCampaignReport(await getCampaignFilters());
+      const parsed = parseCampaignQuestion(question, {
+        campaigns: reportOptions(report).campaigns,
+        selectedCampaign: body.selectedCampaign,
+        latestDate: reportYesterday(),
+      });
+      if (parsed.clarification) {
+        json(200, { clarification: parsed.clarification });
+        return;
+      }
+      json(200, { scope: parsed, results: compareCampaignRevenue(report, parsed) });
+    } catch (error) {
+      console.error('Campaign question error:', error.message);
+      json(502, { error: '성과 데이터를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.' });
+    }
+    return;
+  }
   if (pathname === '/api/account') {
     const user = auth.user(request);
     if (request.method === 'GET') { json(200, { username: accounts.find(user)?.username }); return; }
@@ -1059,6 +549,54 @@ const server = createServer(async (request, response) => {
       response.setHeader('Set-Cookie', cookie('', 0));
       json(200, { ok: true });
     } catch (error) { json(400, { error: error.message }); }
+    return;
+  }
+  if (pathname.startsWith('/api/campaign-creative-image/')) {
+    const filename = pathname.slice('/api/campaign-creative-image/'.length);
+    const imagePath = join(creativePreviewRoot, filename);
+    if (!creativePreviewFilename.test(filename) || !existsSync(imagePath) || !statSync(imagePath).isFile()) {
+      json(404, { error: '소재 이미지를 찾을 수 없습니다.' });
+      return;
+    }
+    response.writeHead(200, {
+      'Content-Type': filename.endsWith('.png') ? 'image/png' : 'image/jpeg',
+    });
+    createReadStream(imagePath).pipe(response);
+    return;
+  }
+  if (pathname === '/api/campaign-creative-performance') {
+    const params = new URL(request.url, 'http://localhost').searchParams;
+    const campaign = params.get('campaign');
+    const deck = creativeDecks.get(campaign);
+    if (!deck) {
+      json(200, { rows: [], sourceUrl: null });
+      return;
+    }
+    const startDate = params.get('start');
+    const endDate = params.get('end');
+    if (!isCalendarDate(startDate) || !isCalendarDate(endDate) || startDate > endDate) {
+      json(400, { error: '조회 기간이 올바르지 않습니다.' });
+      return;
+    }
+    try {
+      const report = reportForBrand(await getWorkbookCampaignReport(await getCampaignFilters()), params.get('brand'));
+      const business = params.get('business') || 'all';
+      const mediaAdTypes = (params.get('media') ?? '').split(',').filter(Boolean);
+      const rows = reportCampaignCreatives(report, { campaign, business, mediaAdTypes, startDate, endDate: [endDate, reportYesterday()].sort()[0] });
+      const manifestPath = join(creativePreviewRoot, 'manifest.json');
+      const previews = existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath, 'utf8')) : {};
+      json(200, {
+        sourceUrl: 'https://docs.google.com/presentation/d/' + deck + '/edit',
+        rows: rows.map(row => {
+          const index = previews[campaign]?.[row.tab];
+          const filename = index && Object.hasOwn(index, row.adName) ? index[row.adName] : '';
+          return { ...row, imageUrl: creativePreviewFilename.test(filename) ? '/api/campaign-creative-image/' + filename : null };
+        }),
+      });
+    } catch (error) {
+      console.error('Campaign creative performance error:', error.message);
+      json(502, { error: '소재 성과를 불러오지 못했습니다.' });
+    }
     return;
   }
   if (pathname === '/api/campaign-creatives') {
@@ -1199,7 +737,10 @@ const server = createServer(async (request, response) => {
       return;
     }
     try {
-      const result = await getOverviewMetrics({ business, startDate, endDate, useGaTotalRevenue });
+      const period = { business, startDate, endDate };
+      const result = useGaTotalRevenue
+        ? await getOverviewMetrics({ ...period, useGaTotalRevenue })
+        : reportOverview(await getReportRecords(), period);
       response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       response.end(JSON.stringify({ business, startDate, endDate, ...result }));
     } catch (error) {
@@ -1222,7 +763,7 @@ const server = createServer(async (request, response) => {
       return;
     }
     try {
-      const result = await getMediaProductReport({ business, startDate, endDate });
+      const result = reportMediaProducts(await getReportRecords(), { business, startDate, endDate });
       response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       response.end(JSON.stringify({ business, startDate, endDate, ...result }));
     } catch (error) {
@@ -1280,12 +821,13 @@ const server = createServer(async (request, response) => {
     return;
   }
   if (pathname === '/api/campaigns' || pathname === '/api/test-report-campaigns') {
+    const brand = pathname === '/api/campaigns' ? new URL(request.url, 'http://localhost').searchParams.get('brand') : null;
     try {
       const filters = await getCampaignFilters();
-      const report = pathname === '/api/test-report-campaigns' ? await getTestReport(filters) : null;
-      const { campaigns, mediaAdTypes, filterRows } = report ? reportOptions(report) : filters;
+      const report = reportForBrand(await getWorkbookCampaignReport(filters), brand);
+      const { campaigns, mediaAdTypes, filterRows } = reportOptions(report);
       response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-      response.end(JSON.stringify({ campaigns, mediaAdTypes, filterRows, skippedTabs: report?.skippedTabs }));
+      response.end(JSON.stringify({ campaigns, mediaAdTypes, filterRows, skippedTabs: report.skippedTabs }));
     } catch (error) {
       console.error(`Campaign sheet error: ${error.message}`);
       response.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -1298,7 +840,7 @@ const server = createServer(async (request, response) => {
     const campaign = url.searchParams.get('campaign')?.trim() || 'all';
     const requestedBusiness = url.searchParams.get('business') || 'all';
     const testMode = pathname === '/api/test-report-metrics';
-    const businesses = testMode ? ['all', 'MKT', 'PERF', '미분류'] : ['all', 'MKT', 'PERF'];
+    const businesses = ['all', 'MKT', 'PERF', '미분류'];
     const business = businesses.includes(requestedBusiness) ? requestedBusiness : 'all';
     const startDate = url.searchParams.get('start');
     const endDate = url.searchParams.get('end');
@@ -1310,17 +852,16 @@ const server = createServer(async (request, response) => {
     }
     try {
       const filters = await getCampaignFilters();
-      const testReport = testMode ? await getTestReport(filters) : null;
-      const availableMedia = getAvailableMedia(testReport ? reportOptions(testReport).filterRows : filters.filterRows, campaign, business);
+      const report = reportForBrand(await getWorkbookCampaignReport(filters), testMode ? null : url.searchParams.get('brand'));
+      const availableMedia = getAvailableMedia(reportOptions(report).filterRows, campaign, business);
       const mediaAdTypes = (url.searchParams.get('media') ?? '').split(',').filter(value => availableMedia.includes(value));
-      const mediaNeedles = [...new Set(mediaAdTypes.flatMap(value => filters.mediaFilters[value] ?? []))];
       const cutoff = reportYesterday();
-      const performance = testReport
-        ? reportSummary(testReport, { campaign, business, mediaAdTypes, startDate, endDate: endDate < cutoff ? endDate : cutoff })
-        : await getCampaignMediaMetrics({ campaign, business, mediaAdTypes, mediaNeedles, startDate, endDate });
+      const performance = reportSummary(report, {
+        campaign, business, mediaAdTypes, startDate, endDate: endDate < cutoff ? endDate : cutoff, includeWeeklyGa: !testMode,
+      });
       response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       const yoy = getCampaignYoy(filters.yoyRows, campaign);
-      response.end(JSON.stringify({ campaign, business, mediaAdTypes, startDate, endDate, ...performance, yoy, skippedTabs: testReport?.skippedTabs }));
+      response.end(JSON.stringify({ campaign, business, mediaAdTypes, startDate, endDate, ...performance, yoy, skippedTabs: report.skippedTabs }));
     } catch (error) {
       console.error(`Campaign media metrics error: ${error.message}`);
       response.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -1337,7 +878,18 @@ const server = createServer(async (request, response) => {
         '사업부', 'KPI', 'Media - AD Type', '비고', '소재', 'Type', '시작 일', '종료 일', 'Budget', '성/연령', 'Targeting',
         'Imps', 'Click', 'View', 'CPM', 'CPC', 'CPV', 'CTR', 'VTR', '구매', '매출액', 'CVR', 'ROAS',
       ]);
-      const rows = table.rows.filter(row => campaign === 'all' || row.campaign === campaign).map(row => row.values);
+      const brand = url.searchParams.get('brand');
+      const business = url.searchParams.get('business') || 'all';
+      const media = url.searchParams.get('media');
+      const mediaAdTypes = media === null ? null : new Set(media.split(',').filter(Boolean));
+      const businessColumn = table.headers.indexOf('사업부');
+      const mediaColumn = table.headers.indexOf('Media - AD Type');
+      const campaigns = ['BY', 'BK'].includes(brand)
+        ? new Set(reportOptions(reportForBrand(await getWorkbookCampaignReport(filters), brand)).campaigns) : null;
+      const rows = table.rows.filter(row => (campaign === 'all' || row.campaign === campaign)
+        && (!campaigns || campaigns.has(row.campaign))
+        && (business === 'all' || row.values[businessColumn] === business)
+        && (!mediaAdTypes || mediaAdTypes.has(row.values[mediaColumn]))).map(row => row.values);
       response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       response.end(JSON.stringify({ campaign, headers: table.headers, rows }));
     } catch (error) {
@@ -1350,18 +902,29 @@ const server = createServer(async (request, response) => {
   if (pathname === '/api/campaign-media-table' || pathname === '/api/test-report-media-table') {
     const url = new URL(request.url, `http://${request.headers.host}`);
     const campaign = url.searchParams.get('campaign')?.trim() || 'all';
+    const testMode = pathname === '/api/test-report-media-table';
+    const startDate = testMode ? null : url.searchParams.get('start');
+    const endDate = testMode ? null : url.searchParams.get('end');
+    if ((startDate !== null || endDate !== null) && (!isCalendarDate(startDate) || !isCalendarDate(endDate) || startDate > endDate)) {
+      response.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+      response.end(JSON.stringify({ error: '조회 기간이 올바르지 않습니다.' }));
+      return;
+    }
     try {
-      let result;
-      if (pathname === '/api/test-report-media-table') {
-        const filters = await getCampaignFilters();
-        const report = await getTestReport(filters);
-        result = reportMediaTable(report, {
-          campaign, endDate: reportYesterday(), mediaHistory: filters.historyRows ?? [],
-        });
-        result.skippedTabs = report.skippedTabs;
-      } else {
-        result = await getCampaignMediaTable({ campaign });
-      }
+      const filters = await getCampaignFilters();
+      const brand = testMode ? null : url.searchParams.get('brand');
+      const report = reportForBrand(await getWorkbookCampaignReport(filters), brand);
+      const campaignNames = ['BY', 'BK'].includes(brand) ? new Set(reportOptions(report).campaigns) : null;
+      const business = testMode ? 'all' : url.searchParams.get('business') || 'all';
+      const media = testMode ? null : url.searchParams.get('media');
+      const cutoff = reportYesterday();
+      const result = reportMediaTable(report, {
+        campaign, business, mediaAdTypes: media === null ? null : media.split(',').filter(Boolean),
+        startDate: startDate ?? '', endDate: endDate && endDate < cutoff ? endDate : cutoff,
+        mediaHistory: (filters.historyRows ?? []).filter(row => !campaignNames || campaignNames.has(row.campaign)),
+        useGaConversions: !testMode, combineBusinesses: !testMode,
+      });
+      result.skippedTabs = report.skippedTabs;
       response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       response.end(JSON.stringify(result));
     } catch (error) {
@@ -1373,7 +936,7 @@ const server = createServer(async (request, response) => {
   }
   const requestedPath = pathname === '/' ? 'index.html' : pathname === '/login' ? 'login.html' : pathname.slice(1);
   const publicAssets = /^assets\/[a-zA-Z0-9_-]+\.(png|jpg|jpeg|svg|webp|gif)$/.test(requestedPath);
-  const frontendFiles = new Set(['index.html', 'login.html', 'styles.css', 'account.css', 'account.js', 'app.js', 'metrics.js', 'campaign-filters.js', 'date-ranges.js']);
+  const frontendFiles = new Set(['index.html', 'login.html', 'styles.css', 'account.css', 'account.js', 'app.js', 'metrics.js', 'campaign-filters.js', 'date-ranges.js', 'campaign-chat.js']);
   if (!frontendFiles.has(requestedPath) && !publicAssets) { response.writeHead(404); response.end('Not found'); return; }
   const filePath = normalize(join(root, requestedPath));
 

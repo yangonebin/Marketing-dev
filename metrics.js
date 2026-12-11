@@ -16,3 +16,11 @@ export function calculateMetrics(rows) {
     roas: total.cost ? total.revenue / total.cost * 100 : 0,
   };
 }
+
+export function getMetricPeriodChange(metric, current, previous) {
+  if (!Number.isFinite(current) || !Number.isFinite(previous)) return null;
+  const percentagePoints = ['ctr', 'vtr', 'cvr', 'purchaseRate', 'roas', 'mediaRoas'].includes(metric);
+  if (percentagePoints) return { value: current - previous, unit: '%p' };
+  if (previous === 0) return current === 0 ? { value: 0, unit: '%' } : null;
+  return { value: (current - previous) / Math.abs(previous) * 100, unit: '%' };
+}
