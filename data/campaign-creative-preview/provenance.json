@@ -1,0 +1,962 @@
+[
+  {
+    "campaign": "Diafuse",
+    "channel": "유튜브",
+    "adName": "VID_Diafuse_A",
+    "slide": 2,
+    "label": "VID_Diafuse_A",
+    "image": "c3c5149f8fba3c5f.jpg"
+  },
+  {
+    "campaign": "Diafuse",
+    "channel": "메타",
+    "adName": "CRSL_Diafuse_A",
+    "slide": 3,
+    "label": "CRSL_Diafuse_A",
+    "image": "000c835d2a071074.jpg"
+  },
+  {
+    "campaign": "Diafuse",
+    "channel": "메타",
+    "adName": "IMG_Diafuse_A",
+    "slide": 3,
+    "label": "IMG_Diafuse_A",
+    "image": "04122597091feb4e.jpg"
+  },
+  {
+    "campaign": "Diafuse",
+    "channel": "메타",
+    "adName": "IMG_Diafuse_B",
+    "slide": 3,
+    "label": "IMG_Diafuse_B",
+    "image": "6dcd86e6beaa2a50.jpg"
+  },
+  {
+    "campaign": "Diafuse",
+    "channel": "메타",
+    "adName": "IMG_Diafuse_E",
+    "slide": 3,
+    "label": "IMG_Diafuse_E",
+    "image": "4ef3369b5da4bf3f.jpg"
+  },
+  {
+    "campaign": "Diafuse",
+    "channel": "메타",
+    "adName": "IMG_Diafuse_C",
+    "slide": 17,
+    "label": "IMG_Diafuse_C",
+    "image": "4650fbf95c6e2f45.jpg"
+  },
+  {
+    "campaign": "Diafuse",
+    "channel": "메타",
+    "adName": "IMG_Diafuse_D",
+    "slide": 17,
+    "label": "IMG_Diafuse_D",
+    "image": "ca89b190f7d98654.jpg"
+  },
+  {
+    "campaign": "Diafuse",
+    "channel": "메타",
+    "adName": "IMG_Diafuse_F",
+    "slide": 17,
+    "label": "IMG_Diafuse_F",
+    "image": "fff8b3a142b33289.jpg"
+  },
+  {
+    "campaign": "Diafuse",
+    "channel": "메타",
+    "adName": "IMG_Diafuse_G",
+    "slide": 17,
+    "label": "IMG_Diafuse_G",
+    "image": "340c631aeb409bd2.jpg"
+  },
+  {
+    "campaign": "Diafuse",
+    "channel": "메타",
+    "adName": "IMG_Diafuse_H",
+    "slide": 17,
+    "label": "IMG_Diafuse_H",
+    "image": "e723e6c07db00225.jpg"
+  },
+  {
+    "campaign": "Diafuse",
+    "channel": "메타",
+    "adName": "IMG_Diafuse_I",
+    "slide": 17,
+    "label": "IMG_Diafuse_I",
+    "image": "1d80aad6aaa0721f.jpg"
+  },
+  {
+    "campaign": "Diafuse",
+    "channel": "메타",
+    "adName": "IMG_Diafuse_J",
+    "slide": 18,
+    "label": "IMG_Diafuse_J",
+    "image": "9800b4de24f5f010.jpg"
+  },
+  {
+    "campaign": "Diafuse",
+    "channel": "메타",
+    "adName": "VID_Diafuse_A",
+    "slide": 27,
+    "label": "VID_Diafuse_A",
+    "image": "b273b6ea12b589a6.jpg"
+  },
+  {
+    "campaign": "Diafuse",
+    "channel": "메타",
+    "adName": "VID_Diafuse_B",
+    "slide": 27,
+    "label": "VID_Diafuse_B",
+    "image": "a7bcf98aa5b76175.jpg"
+  },
+  {
+    "campaign": "Diafuse",
+    "channel": "메타",
+    "adName": "COL_Diafuse_A",
+    "slide": 27,
+    "label": "COL_Diafuse_A",
+    "image": "8367aaea11a0f833.jpg"
+  },
+  {
+    "campaign": "Diafuse",
+    "channel": "메타",
+    "adName": "COL_Diafuse_B",
+    "slide": 27,
+    "label": "COL_Diafuse_B",
+    "image": "490f3793fe7aab5b.jpg"
+  },
+  {
+    "campaign": "Diafuse",
+    "channel": "메타",
+    "adName": "COL_Diafuse_C",
+    "slide": 27,
+    "label": "COL_Diafuse_C",
+    "image": "0cc422d0cfd2ac92.jpg"
+  },
+  {
+    "campaign": "Diafuse",
+    "channel": "메타",
+    "adName": "IMG_Diafuse_L",
+    "slide": 28,
+    "label": "IMG_Diafuse_L",
+    "image": "88050eed4e187373.jpg"
+  },
+  {
+    "campaign": "Diafuse",
+    "channel": "메타",
+    "adName": "IMG_Diafuse_K",
+    "slide": 28,
+    "label": "IMG_Diafuse_K",
+    "image": "594c2256027c95c9.jpg"
+  },
+  {
+    "campaign": "Diafuse",
+    "channel": "메타",
+    "adName": "VID_Diafuse_C",
+    "slide": 28,
+    "label": "VID_Diafuse_C",
+    "image": "d5e3100889610f24.jpg"
+  },
+  {
+    "campaign": "Diafuse",
+    "channel": "메타",
+    "adName": "VID_Diafuse_P",
+    "slide": 28,
+    "label": "VID_Diafuse_P",
+    "image": "ddd2a187032a4787.jpg"
+  },
+  {
+    "campaign": "Diafuse",
+    "channel": "메타",
+    "adName": "IMG_Diafuse_M",
+    "slide": 29,
+    "label": "IMG_Diafuse_M",
+    "image": "3f9badb69693e068.jpg"
+  },
+  {
+    "campaign": "Diafuse",
+    "channel": "메타",
+    "adName": "IMG_Diafuse_N",
+    "slide": 29,
+    "label": "IMG_Diafuse_N",
+    "image": "becb53d9ebd138de.jpg"
+  },
+  {
+    "campaign": "Diafuse",
+    "channel": "메타",
+    "adName": "VID_Diafuse_D",
+    "slide": 30,
+    "label": "VID_Diafuse_D",
+    "image": "c1be2503aa1f2754.jpg"
+  },
+  {
+    "campaign": "Hima WSP",
+    "channel": "메타",
+    "adName": "VID_Hima_A",
+    "slide": 2,
+    "label": "VID_Hima_A",
+    "image": "75501b3058fddb06.jpg"
+  },
+  {
+    "campaign": "Hima WSP",
+    "channel": "메타",
+    "adName": "VID_Hima_B",
+    "slide": 2,
+    "label": "VID_Hima_B",
+    "image": "fb3cccfe592eb4b7.jpg"
+  },
+  {
+    "campaign": "Hima WSP",
+    "channel": "메타",
+    "adName": "VID_Hima_C",
+    "slide": 2,
+    "label": "VID_Hima_C",
+    "image": "1c43c388db3c3889.jpg"
+  },
+  {
+    "campaign": "Hima WSP",
+    "channel": "메타",
+    "adName": "VID_Hima_D",
+    "slide": 2,
+    "label": "VID_Hima_D",
+    "image": "796c714aef17231e.jpg"
+  },
+  {
+    "campaign": "InvisibleWhite",
+    "channel": "유튜브",
+    "adName": "VID_InvisibleWhite_A",
+    "slide": 2,
+    "label": "VID_InvisibleWhite_A",
+    "image": "59e6e7e14af5e7d5.jpg"
+  },
+  {
+    "campaign": "InvisibleWhite",
+    "channel": "유튜브",
+    "adName": "VID_InvisibleWhite_B",
+    "slide": 2,
+    "label": "VID_InvisibleWhite_B",
+    "image": "614471a0484661f5.jpg"
+  },
+  {
+    "campaign": "InvisibleWhite",
+    "channel": "유튜브",
+    "adName": "VID_InvisibleWhite_F",
+    "slide": 2,
+    "label": "VID_InvisibleWhite_F",
+    "image": "162540eb9edab711.jpg"
+  },
+  {
+    "campaign": "InvisibleWhite",
+    "channel": "유튜브",
+    "adName": "VID_InvisibleWhite_D",
+    "slide": 3,
+    "label": "VID_InvisibleWhite_D",
+    "image": "17908477f4173aed.jpg"
+  },
+  {
+    "campaign": "InvisibleWhite",
+    "channel": "유튜브",
+    "adName": "VID_InvisibleWhite_E",
+    "slide": 3,
+    "label": "VID_InvisibleWhite_E",
+    "image": "9975b3bb8ab28082.jpg"
+  },
+  {
+    "campaign": "InvisibleWhite",
+    "channel": "유튜브",
+    "adName": "VID_InvisibleWhite_C",
+    "slide": 7,
+    "label": "VID_InvisibleWhite_C",
+    "image": "f5f4574dca4535e4.jpg"
+  },
+  {
+    "campaign": "InvisibleWhite",
+    "channel": "메타",
+    "adName": "IMG_InvisibleWhite_A",
+    "slide": 10,
+    "label": "IMG_InvisibleWhite_A",
+    "image": "5be20b01a5007db0.jpg"
+  },
+  {
+    "campaign": "InvisibleWhite",
+    "channel": "메타",
+    "adName": "IMG_InvisibleWhite_B",
+    "slide": 10,
+    "label": "IMG_InvisibleWhite_B",
+    "image": "9740d3bb6672774b.jpg"
+  },
+  {
+    "campaign": "InvisibleWhite",
+    "channel": "메타",
+    "adName": "IMG_InvisibleWhite_C",
+    "slide": 10,
+    "label": "IMG_InvisibleWhite_C",
+    "image": "cf9e647c25ff1374.jpg"
+  },
+  {
+    "campaign": "InvisibleWhite",
+    "channel": "메타",
+    "adName": "CRSL_InvisibleWhite_A_1",
+    "slide": 10,
+    "label": "CRSL_InvisibleWhite_A_1",
+    "image": "490b81a40db60352.jpg"
+  },
+  {
+    "campaign": "InvisibleWhite",
+    "channel": "메타",
+    "adName": "CRSL_InvisibleWhite_A_2",
+    "slide": 10,
+    "label": "CRSL_InvisibleWhite_A_2",
+    "image": "490b81a40db60352.jpg"
+  },
+  {
+    "campaign": "InvisibleWhite",
+    "channel": "메타",
+    "adName": "CRSL_InvisibleWhite_C",
+    "slide": 10,
+    "label": "CRSL_InvisibleWhite_C",
+    "image": "94cec6dd892ed1a0.jpg"
+  },
+  {
+    "campaign": "InvisibleWhite",
+    "channel": "메타",
+    "adName": "IMG_InvisibleWhite_E",
+    "slide": 11,
+    "label": "IMG_InvisibleWhite_E",
+    "image": "6c861b05a2bcd0c6.jpg"
+  },
+  {
+    "campaign": "InvisibleWhite",
+    "channel": "메타",
+    "adName": "IMG_InvisibleWhite_F",
+    "slide": 11,
+    "label": "IMG_InvisibleWhite_F",
+    "image": "369ac32ff01030b6.jpg"
+  },
+  {
+    "campaign": "InvisibleWhite",
+    "channel": "메타",
+    "adName": "IMG_InvisibleWhite_G",
+    "slide": 11,
+    "label": "IMG_InvisibleWhite_G",
+    "image": "448053fc4c21fd91.jpg"
+  },
+  {
+    "campaign": "InvisibleWhite",
+    "channel": "메타",
+    "adName": "IMG_InvisibleWhite_H",
+    "slide": 12,
+    "label": "IMG_InvisibleWhite_H",
+    "image": "e09f76b4453187de.jpg"
+  },
+  {
+    "campaign": "InvisibleWhite",
+    "channel": "메타",
+    "adName": "IMG_InvisibleWhite_I",
+    "slide": 12,
+    "label": "IMG_InvisibleWhite_I",
+    "image": "828f489820504fe1.jpg"
+  },
+  {
+    "campaign": "InvisibleWhite",
+    "channel": "메타",
+    "adName": "IMG_InvisibleWhite_J",
+    "slide": 12,
+    "label": "IMG_InvisibleWhite_J",
+    "image": "c0d38ccc67a4b2ef.jpg"
+  },
+  {
+    "campaign": "InvisibleWhite",
+    "channel": "메타",
+    "adName": "IMG_InvisibleWhite_K",
+    "slide": 12,
+    "label": "IMG_InvisibleWhite_K",
+    "image": "283a0c3259bbec23.jpg"
+  },
+  {
+    "campaign": "InvisibleWhite",
+    "channel": "메타",
+    "adName": "CRSL_InvisibleWhite_E",
+    "slide": 13,
+    "label": "CRSL_InvisibleWhite_E",
+    "image": "7458215bc6302d8b.jpg"
+  },
+  {
+    "campaign": "InvisibleWhite",
+    "channel": "메타",
+    "adName": "CRSL_InvisibleWhite_F",
+    "slide": 13,
+    "label": "CRSL_InvisibleWhite_F",
+    "image": "c83148cfd3c3cc91.jpg"
+  },
+  {
+    "campaign": "InvisibleWhite",
+    "channel": "메타",
+    "adName": "CRSL_InvisibleWhite_D",
+    "slide": 14,
+    "label": "CRSL_InvisibleWhite_D",
+    "image": "917acbcd9df7f221.jpg"
+  },
+  {
+    "campaign": "InvisibleWhite",
+    "channel": "메타",
+    "adName": "VID_InvisibleWhite_G",
+    "slide": 14,
+    "label": "VID_InvisibleWhite_G",
+    "image": "26c500deb7aadbfa.jpg"
+  },
+  {
+    "campaign": "Skyweb",
+    "channel": "메타",
+    "adName": "IMG_Skyweb_A",
+    "slide": 1,
+    "label": "IMG_Skyweb_A",
+    "image": "7d5527f3c4710559.jpg"
+  },
+  {
+    "campaign": "Skyweb",
+    "channel": "메타",
+    "adName": "IMG_Skyweb_B",
+    "slide": 1,
+    "label": "IMG_Skyweb_B",
+    "image": "8c5e9e90fa723a09.jpg"
+  },
+  {
+    "campaign": "Skyweb",
+    "channel": "메타",
+    "adName": "IMG_Skyweb_C",
+    "slide": 1,
+    "label": "IMG_Skyweb_C",
+    "image": "b70973872b89df33.jpg"
+  },
+  {
+    "campaign": "Skyweb",
+    "channel": "메타",
+    "adName": "IMG_Skyweb_D",
+    "slide": 1,
+    "label": "IMG_Skyweb_D",
+    "image": "e3966a49979406ce.jpg"
+  },
+  {
+    "campaign": "Skyweb",
+    "channel": "메타",
+    "adName": "COL_Skyweb_D",
+    "slide": 2,
+    "label": "COL_Skyweb_D",
+    "image": "ee0a1ae9280cfc0c.jpg"
+  },
+  {
+    "campaign": "Skyweb",
+    "channel": "메타",
+    "adName": "CRSL_Skyweb_D",
+    "slide": 2,
+    "label": "CRSL_Skyweb_D",
+    "image": "051267fd7f8e4a18.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "유튜브",
+    "adName": "VID_Stonemaster_F",
+    "slide": 3,
+    "label": "VID_Stonemaster_F",
+    "image": "3e261faa61bdfdde.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "유튜브",
+    "adName": "VID_Stonemaster_G",
+    "slide": 3,
+    "label": "VID_Stonemaster_G",
+    "image": "8b126f78a9359672.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "유튜브",
+    "adName": "VID_Stonemaster_H",
+    "slide": 3,
+    "label": "VID_Stonemaster_H",
+    "image": "122452fc9c659860.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "유튜브",
+    "adName": "VID_Stonemaster_I",
+    "slide": 3,
+    "label": "VID_Stonemaster_I",
+    "image": "f0d0e9f16af282e9.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "CRSL_Stonemaster_I",
+    "slide": 4,
+    "label": "CRSL_Stonemaster_I",
+    "image": "b71d87a26513d6ff.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "CRSL_Stonemaster_K",
+    "slide": 4,
+    "label": "CRSL_Stonemaster_K",
+    "image": "8e2c4a5bc4b322f0.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "VID_Stonemaster_F",
+    "slide": 10,
+    "label": "VID_Stonemaster_F",
+    "image": "4e3d4dd6ae8fef0a.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "VID_Stonemaster_G",
+    "slide": 10,
+    "label": "VID_Stonemaster_G",
+    "image": "6b3f81e8dce9adb6.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "IMG_Stonemaster_D",
+    "slide": 27,
+    "label": "IMG_Stonemaster_D",
+    "image": "94d815c016e14561.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "IMG_Stonemaster_F",
+    "slide": 27,
+    "label": "IMG_Stonemaster_F",
+    "image": "3c64f66d629093e9.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "IMG_Stonemaster_E",
+    "slide": 27,
+    "label": "IMG_Stonemaster_E",
+    "image": "949c642104933a95.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "CRSL_Stonemaster_D",
+    "slide": 27,
+    "label": "CRSL_Stonemaster_D",
+    "image": "94d815c016e14561.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "IMG_Stonemaster_N",
+    "slide": 27,
+    "label": "IMG_Stonemaster_N",
+    "image": "9ca4d1d9ac25f57f.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "IMG_Stonemaster_I",
+    "slide": 28,
+    "label": "IMG_Stonemaster_I",
+    "image": "f8bdfe2cca1461f6.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "IMG_Stonemaster_J",
+    "slide": 28,
+    "label": "IMG_Stonemaster_J",
+    "image": "66be72e7e650290f.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "IMG_Stonemaster_K",
+    "slide": 28,
+    "label": "IMG_Stonemaster_K",
+    "image": "749157c5d27a6987.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "IMG_Stonemaster_L",
+    "slide": 28,
+    "label": "IMG_Stonemaster_L",
+    "image": "316cf943ae683488.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "IMG_Stonemaster_M",
+    "slide": 28,
+    "label": "IMG_Stonemaster_M",
+    "image": "b87bf990c46900b0.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "COL_Stonemaster_M",
+    "slide": 29,
+    "label": "COL_Stonemaster_M",
+    "image": "8173e7e4b07b8d7e.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "COL_Stonemaster_N",
+    "slide": 29,
+    "label": "COL_Stonemaster_N",
+    "image": "31d86afac5b0f0d0.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "IMG_Stonemaster_A",
+    "slide": 38,
+    "label": "IMG_A",
+    "image": "19a0ca44950179da.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "IMG_Stonemaster_B",
+    "slide": 38,
+    "label": "IMG_B",
+    "image": "43f70c55003c934f.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "IMG_Stonemaster_C",
+    "slide": 38,
+    "label": "IMG_C",
+    "image": "37ee28648d7ef92b.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "COL_Stonemaster_A",
+    "slide": 39,
+    "label": "COL_Stonemaster_A",
+    "image": "042e4dfaa7db2f74.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "COL_Stonemaster_B",
+    "slide": 39,
+    "label": "COL_Stonemaster_B",
+    "image": "cd6ec6ab80d8b5d7.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "COL_Stonemaster_C",
+    "slide": 39,
+    "label": "COL_Stonemaster_C",
+    "image": "686162bed3926fb5.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "COL_Stonemaster_D",
+    "slide": 40,
+    "label": "COL_Stonemaster_D",
+    "image": "00c2a61a886cae1e.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "COL_Stonemaster_E",
+    "slide": 40,
+    "label": "COL_Stonemaster_E",
+    "image": "5b5aff33d50d5561.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "COL_Stonemaster_F",
+    "slide": 40,
+    "label": "COL_Stonemaster_F",
+    "image": "3fcef289af5aed14.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "COL_Stonemaster_G",
+    "slide": 40,
+    "label": "COL_Stonemaster_G",
+    "image": "4a23a4b20e998080.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "COL_Stonemaster_H",
+    "slide": 41,
+    "label": "COL_Stonemaster_H",
+    "image": "b2ed09e2c5c070f7.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "COL_Stonemaster_I",
+    "slide": 41,
+    "label": "COL_Stonemaster_I",
+    "image": "ffd1e995d667a72e.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "COL_Stonemaster_J",
+    "slide": 41,
+    "label": "COL_Stonemaster_J",
+    "image": "084cd9da6184c34e.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "COL_Stonemaster_K",
+    "slide": 41,
+    "label": "COL_Stonemaster_K",
+    "image": "36f2b9f4c16067af.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "COL_Stonemaster_L",
+    "slide": 41,
+    "label": "COL_Stonemaster_L",
+    "image": "93013cbcacd16537.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "VID_Stonemaster_A",
+    "slide": 42,
+    "label": "VID_Stonemaster_A",
+    "image": "a37312bccd9d8b16.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "VID_Stonemaster_C",
+    "slide": 42,
+    "label": "VID_Stonemaster_C",
+    "image": "759639f691c32359.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "VID_Stonemaster_D",
+    "slide": 42,
+    "label": "VID_Stonemaster_D",
+    "image": "391b36e9454c3df5.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "VID_Stonemaster_E",
+    "slide": 43,
+    "label": "VID_Stonemaster_E",
+    "image": "159ee60720251e6f.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "VID_Stonemaster_H",
+    "slide": 43,
+    "label": "VID_Stonemaster_H",
+    "image": "170ce0c3ef536b50.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "VID_Stonemaster_I",
+    "slide": 43,
+    "label": "VID_Stonemaster_I",
+    "image": "0f43de4d4d6c77c0.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "VID_Stonemaster_J",
+    "slide": 44,
+    "label": "VID_Stonemaster_J",
+    "image": "e10508598282786f.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "IMG_Stonemaster_G",
+    "slide": 44,
+    "label": "IMG_Stonemaster_G",
+    "image": "80a8c368634374ff.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "IMG_Stonemaster_H",
+    "slide": 44,
+    "label": "IMG_Stonemaster_H",
+    "image": "beb7a33aaee28188.jpg"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "VID_NA_lightdown_A",
+    "slide": 52,
+    "label": "SNS -  티징 영상 A - 유입 (미리보기)",
+    "image": "84e99ee0f1452caa.jpg"
+  },
+  {
+    "campaign": "Toughshield",
+    "channel": "메타",
+    "adName": "COL_Toughshield_A",
+    "slide": 3,
+    "label": "COL_Toughshield_A",
+    "image": "9dd41ee3d0b5d2f4.jpg"
+  },
+  {
+    "campaign": "Toughshield",
+    "channel": "메타",
+    "adName": "COL_Toughshield_B",
+    "slide": 3,
+    "label": "COL_Toughshield_B",
+    "image": "3145abb587832e4b.jpg"
+  },
+  {
+    "campaign": "Toughshield",
+    "channel": "메타",
+    "adName": "COL_Toughshield_C",
+    "slide": 3,
+    "label": "COL_Toughshield_C",
+    "image": "d6bc11437c76db42.jpg"
+  },
+  {
+    "campaign": "Toughshield",
+    "channel": "메타",
+    "adName": "COL_Toughshield_D",
+    "slide": 3,
+    "label": "COL_Toughshield_D",
+    "image": "0d8c6415930d5b4a.jpg"
+  },
+  {
+    "campaign": "Toughshield",
+    "channel": "메타",
+    "adName": "VID_Toughshield_A",
+    "slide": 3,
+    "label": "VID_Toughshield_A",
+    "image": "067114749ed8c48e.jpg"
+  },
+  {
+    "campaign": "Toughshield",
+    "channel": "메타",
+    "adName": "CRSL_Toughshield_A",
+    "slide": 3,
+    "label": "CRSL_Toughshield_A",
+    "image": "4a63a158c5fcde39.jpg"
+  },
+  {
+    "campaign": "Toughshield",
+    "channel": "메타",
+    "adName": "IMG_Toughshield_A",
+    "slide": 3,
+    "label": "IMG_Toughshield_A",
+    "image": "25510a138ecbde76.jpg"
+  },
+  {
+    "campaign": "Toughshield",
+    "channel": "메타",
+    "adName": "IMG_Toughshield_B",
+    "slide": 4,
+    "label": "IMG_Toughshield_B",
+    "image": "14549dac05db6203.jpg"
+  },
+  {
+    "campaign": "Toughshield",
+    "channel": "메타",
+    "adName": "IMG_Toughshield_C",
+    "slide": 4,
+    "label": "IMG_Toughshield_C",
+    "image": "67e613cd563962c9.jpg"
+  },
+  {
+    "campaign": "Toughshield",
+    "channel": "메타",
+    "adName": "IMG_Toughshield_D",
+    "slide": 4,
+    "label": "IMG_Toughshield_D",
+    "image": "953227dd362574f6.jpg"
+  },
+  {
+    "campaign": "Toughshield",
+    "channel": "메타",
+    "adName": "IMG_Toughshield_E",
+    "slide": 4,
+    "label": "IMG_Toughshield_E",
+    "image": "e0be7df9dea90427.jpg"
+  },
+  {
+    "campaign": "Toughshield",
+    "channel": "메타",
+    "adName": "IMG_Toughshield_F",
+    "slide": 4,
+    "label": "IMG_Toughshield_F",
+    "image": "7ad18b779d7f9e26.jpg"
+  },
+  {
+    "campaign": "Toughshield",
+    "channel": "메타",
+    "adName": "COL_Toughshield_E",
+    "slide": 5,
+    "label": "COL_Toughshield_E",
+    "image": "db976286234d7e45.jpg"
+  },
+  {
+    "campaign": "Toughshield",
+    "channel": "메타",
+    "adName": "COL_Toughshield_F",
+    "slide": 5,
+    "label": "COL_Toughshield_F",
+    "image": "ab224a02f63bc8aa.jpg"
+  },
+  {
+    "campaign": "Toughshield",
+    "channel": "메타",
+    "adName": "CRSL_Toughshield_B",
+    "slide": 5,
+    "label": "CRSL_Toughshield_B",
+    "image": "00242b24872d5ee6.jpg"
+  },
+  {
+    "campaign": "Toughshield",
+    "channel": "메타",
+    "adName": "COL_Toughshield_G",
+    "slide": 6,
+    "label": "COL_Toughshield_G",
+    "image": "636f6eab84b98fff.jpg"
+  },
+  {
+    "campaign": "Toughshield",
+    "channel": "메타",
+    "adName": "COL_Toughshield_H",
+    "slide": 6,
+    "label": "COL_Toughshield_H",
+    "image": "c4d37412660097aa.jpg"
+  },
+  {
+    "campaign": "Toughshield",
+    "channel": "메타",
+    "adName": "COL_Toughshield_I",
+    "slide": 6,
+    "label": "COL_Toughshield_I",
+    "image": "57c6e5eabc104461.jpg"
+  }
+]
