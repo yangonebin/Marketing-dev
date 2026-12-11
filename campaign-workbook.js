@@ -1,6 +1,7 @@
 const winterKidsStartDate = '2026-09-01';
 const sheetsScope = 'https://www.googleapis.com/auth/spreadsheets.readonly';
 const unclassified = '미분류';
+const himaWspCampaign = '히마 WSP';
 const dimensions = ['campaign', 'business', 'kpi', 'mediaAdType'];
 const excludedMedia = new Map([
   ['INVISIBLEWHITE', ['카카오 - 미분류', '메타 - 미분류']],
@@ -148,7 +149,7 @@ export function createReportSource(getToken, spreadsheetId) {
   };
 }
 
-export function classifyReport(records, filters, { winterKidsSource = false } = {}) {
+export function classifyReport(records, filters, { winterKidsSource = false, includeHimaWsp = false } = {}) {
   const plans = new Map();
   for (const row of filters.filterRows) {
     const key = keyOf(row);
@@ -179,8 +180,11 @@ export function classifyReport(records, filters, { winterKidsSource = false } = 
     if (!match) {
       const name = record.campaignName.toUpperCase();
       const normalizedName = normalize(name);
-      const [, , dateCode, campaignCode] = name.split('_');
-      const namedCampaign = /^\d{6}$/.test(dateCode ?? '') ? campaignsByKey.get(normalize(campaignCode)) : undefined;
+      const [brand, , dateCode, campaignCode] = name.split('_');
+      const normalizedCode = normalize(campaignCode);
+      const hasCampaignCode = /^\d{6}$/.test(dateCode ?? '');
+      const isHimaWsp = includeHimaWsp && brand === 'BY' && hasCampaignCode && ['HIMA', 'HIMAWSP'].includes(normalizedCode);
+      const namedCampaign = isHimaWsp ? himaWspCampaign : hasCampaignCode ? campaignsByKey.get(normalizedCode) : undefined;
       const campaign = winterKidsSource ? winterKids : (namedCampaign !== sales ? namedCampaign : undefined)
         ?? nonSalesCampaignKeys.find(([, key]) => normalizedName.includes(key))?.[0] ?? sales;
       const salesMedia = !winterKidsSource && campaign === sales ? salesPerfMedia.get(record.tab) : undefined;
@@ -193,7 +197,9 @@ export function classifyReport(records, filters, { winterKidsSource = false } = 
       const exact = candidates.filter(row => row.kpi === record.kpi);
       const plan = salesMedia ? plans.get(keyOf({ campaign, business: unit, kpi: '전환', mediaAdType: salesMedia }))
         : campaign !== unclassified ? (exact.length === 1 ? exact[0] : candidates.length === 1 ? candidates[0] : null) : null;
-      const perfMedia = !plan && winterKidsSource && unit === 'PERF' ? winterKidsPerfMedia.get(record.tab) : undefined;
+      const winterKidsMedia = !plan && winterKidsSource && unit === 'PERF' ? winterKidsPerfMedia.get(record.tab) : undefined;
+      const himaWspMedia = isHimaWsp && unit === 'PERF' && record.tab === '메타' && name.endsWith('_MT_RTG') ? 'MT - 전환' : undefined;
+      const perfMedia = winterKidsMedia ?? himaWspMedia;
       match = {
         campaign, business: unit ?? plan?.business ?? unclassified,
         kpi: plan?.kpi ?? (salesMedia || perfMedia ? '전환' : record.kpi),
@@ -212,8 +218,8 @@ export function classifyReport(records, filters, { winterKidsSource = false } = 
   return { plans, records: recordsForReport };
 }
 
-export function classifyReportSources(records, winterKidsRecords, filters) {
-  const main = classifyReport(records, filters);
+export function classifyReportSources(records, winterKidsRecords, filters, options) {
+  const main = classifyReport(records, filters, options);
   const inCampaignPeriod = winterKidsRecords.filter(row => row.date >= winterKidsStartDate);
   const winterKids = classifyReport(inCampaignPeriod, filters, { winterKidsSource: true });
   return {
@@ -246,6 +252,50 @@ function rates(row) {
   };
 }
 
+const reportMediaNames = new Map([
+  ['네이버SA', '네이버 SA'], ['네이버BSA', '네이버 SA'], ['네이버 쇼핑검색', '네이버 SA'],
+  ['신제품검색', '네이버 SA'], ['네이버GFA', '네이버 GFA'],
+  ['구글SA', '구글'], ['구글PMAX', '구글'], ['디맨드젠', '구글'], ['유튜브', '구글'],
+]);
+
+function recordsInPeriod(sources, { business, startDate, endDate }) {
+  return [...sources.BY, ...sources.BK].flatMap(row => {
+    if (row.date < startDate || row.date > endDate) return [];
+    const unit = row.campaignName.toUpperCase().includes('MKT') ? 'MKT' : 'PERF';
+    if (business !== 'all' && business !== unit) return [];
+    return [{ ...row, business: unit, media: reportMediaNames.get(row.tab) ?? row.tab }];
+  });
+}
+
+function gaWithMediaRates(row) {
+  const metrics = rates(row);
+  return {
+    ...metrics, mediaRevenue: metrics.revenue, mediaRoas: metrics.roas, conversions: metrics.gaPurchases,
+    revenue: metrics.gaRevenue, purchaseRate: metrics.gaCvr, cpo: metrics.gaCpo, roas: metrics.gaRoas, users: null,
+  };
+}
+
+export function reportOverview(sources, period) {
+  const rows = recordsInPeriod(sources, period);
+  const trend = [...group(rows, ['date']).values()].sort((a, b) => a.date.localeCompare(b.date)).map(gaWithMediaRates);
+  const channels = [...group(rows, ['media']).values()].map(({ media, cost }) => ({ channel: media, cost: cost ?? 0 }))
+    .sort((a, b) => b.cost - a.cost);
+  return { metrics: gaWithMediaRates(sum(rows)), trend, channels };
+}
+
+export function reportMediaProducts(sources, period) {
+  const records = recordsInPeriod(sources, period);
+  const mediaValues = ({ cost, impressions, clicks, views }) => ({ cost: cost ?? 0, impressions: impressions ?? 0, clicks: clicks ?? 0, views: views ?? 0 });
+  const rows = [...group(records, ['business', 'media', 'tab']).values()]
+    .map(row => ({ business: row.business, media: row.media, product: row.tab, ...mediaValues(row) }))
+    .sort((a, b) => b.cost - a.cost);
+  const byDayAndMedia = [...group(records, ['date', 'media']).values()];
+  const daily = byDayAndMedia.map(row => ({ date: row.date, media: row.media, ...mediaValues(row) }));
+  const gaDaily = byDayAndMedia.filter(row => row.gaPurchases != null || row.gaRevenue != null)
+    .map(row => ({ date: row.date, media: row.media, purchases: row.gaPurchases, revenue: row.gaRevenue }));
+  return { rows, daily, gaDaily };
+}
+
 export function reportOptions({ plans, records }) {
   const filterRows = new Map(plans);
   for (const row of records) {
@@ -256,24 +306,17 @@ export function reportOptions({ plans, records }) {
   return { filterRows: rows, campaigns: [...new Set(rows.map(row => row.campaign))], mediaAdTypes: [...new Set(rows.map(row => row.mediaAdType))] };
 }
 
-export function reportSummary({ plans, records }, { campaign, business, mediaAdTypes, startDate, endDate }) {
+export function reportSummary({ plans, records }, { campaign, business, mediaAdTypes, startDate, endDate, includeWeeklyGa = false }) {
   const selected = row => (campaign === 'all' || row.campaign === campaign)
     && (business === 'all' || row.business === business) && mediaAdTypes.includes(row.mediaAdType);
   const selectedPlans = [...plans.values()].filter(selected);
   const filtered = records.filter(row => selected(row) && row.date >= startDate && row.date <= endDate);
   const goal = rates(sum(selectedPlans.map(row => row.target)));
-  const summary = total => {
-    const row = rates(total);
-    return {
-      ...row, mediaRevenue: row.revenue, mediaRoas: row.roas, conversions: row.gaPurchases,
-      revenue: row.gaRevenue, purchaseRate: row.gaCvr, cpo: row.gaCpo, roas: row.gaRoas, users: null,
-    };
-  };
   return {
-    metrics: summary(sum(filtered)),
+    metrics: gaWithMediaRates(sum(filtered)),
     target: { ...goal, mediaRevenue: goal.revenue, mediaRoas: goal.roas },
-    trend: [...group(filtered, ['date']).values()].sort((a, b) => a.date.localeCompare(b.date)).map(summary),
-    weeklyGa: [],
+    trend: [...group(filtered, ['date']).values()].sort((a, b) => a.date.localeCompare(b.date)).map(gaWithMediaRates),
+    weeklyGa: includeWeeklyGa ? weeklyGaPerformance(records, { campaign, startDate, endDate }) : [],
   };
 }
 
@@ -281,6 +324,20 @@ function monday(date) {
   const day = new Date(`${date}T00:00:00Z`);
   day.setUTCDate(day.getUTCDate() - (day.getUTCDay() + 6) % 7);
   return day.toISOString().slice(0, 10);
+}
+
+function weeklyGaPerformance(records, { campaign, startDate, endDate }) {
+  const firstWeek = monday(startDate);
+  const previousMonday = new Date(Date.parse(firstWeek) - 7 * 86400000).toISOString().slice(0, 10);
+  const rows = records.filter(row => (campaign === 'all' || row.campaign === campaign) && row.date <= endDate
+    && (row.date >= startDate || (row.date >= previousMonday && row.date < firstWeek)))
+    .map(row => ({ ...row, weekStart: monday(row.date) }));
+  const weekly = (viewMode, keys) => [...group(rows, keys).values()].map(row => ({
+    viewMode, business: row.business ?? '', weekStart: row.weekStart,
+    sessions: row.sessions, purchases: row.gaPurchases, revenue: row.gaRevenue,
+    duration: null, scrolls: null, users: null, newUsers: null, carts: null,
+  })).sort((a, b) => a.weekStart.localeCompare(b.weekStart) || a.business.localeCompare(b.business));
+  return [...weekly('combined', ['weekStart']), ...weekly('business', ['weekStart', 'business'])];
 }
 
 const businessOrder = { MKT: 0, PERF: 1 };
@@ -316,9 +373,14 @@ function orderMediaRows(rows) {
     .map(item => item.row);
 }
 
-export function reportMediaTable({ plans, records }, { campaign, endDate, mediaHistory }) {
+export function reportMediaTable({ plans, records }, { campaign, endDate, mediaHistory, useGaConversions = false }) {
   const selected = row => campaign === 'all' || row.campaign === campaign;
-  const actual = records.filter(row => selected(row) && row.date <= endDate).map(row => ({ ...row, metricDate: row.date, weekStart: monday(row.date) }));
+  const actual = records.filter(row => selected(row) && row.date <= endDate).map(row => ({
+    ...row,
+    purchases: useGaConversions ? row.gaPurchases : row.purchases,
+    revenue: useGaConversions ? row.gaRevenue : row.revenue,
+    metricDate: row.date, weekStart: monday(row.date),
+  }));
   const actualByPlan = group(actual.map(row => ({
     ...row,
     platform: normalize(row.campaign) === 'WINTERKIDS'

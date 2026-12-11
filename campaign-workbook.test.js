@@ -1,0 +1,63 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { classifyReportSources, reportMediaProducts, reportMediaTable, reportOptions, reportOverview, reportSummary } from './campaign-workbook.js';
+
+const row = (date, tab, campaignName, metrics) => ({
+  date, tab, campaignName, campaign: 'WinterKids', business: 'MKT', kpi: '전환', mediaAdType: 'NV - SA', ...metrics,
+});
+const periods = { business: 'all', startDate: '2026-12-07', endDate: '2026-12-10' };
+const by = row('2026-12-07', '네이버SA', 'MKT_WINTERKIDS', {
+  cost: 100, impressions: 80, clicks: 10, purchases: 3, revenue: 500, sessions: 20, gaPurchases: 1, gaRevenue: 25,
+});
+const bk = row('2026-12-07', '네이버GFA', 'PERF_WINTERKIDS', { cost: 200, impressions: 120, clicks: 30 });
+
+test('성과 개요와 매체별 리포트가 두 탭 묶음을 합산하고 네이버 SA와 GFA를 분리한다', () => {
+  const sources = { BY: [by, { ...by, date: '2026-12-06' }], BK: [bk] };
+  const overview = reportOverview(sources, periods);
+  assert.equal(overview.metrics.cost, 300);
+  assert.equal(overview.metrics.ctr, 20);
+  assert.equal(overview.metrics.roas, 25 / 300 * 100);
+  assert.equal(overview.trend.length, 1);
+  assert.deepEqual(overview.channels.map(row => row.channel), ['네이버 GFA', '네이버 SA']);
+  const media = reportMediaProducts(sources, { ...periods, business: 'MKT' });
+  assert.deepEqual(media.rows.map(row => row.media), ['네이버 SA']);
+  assert.deepEqual(media.gaDaily.map(row => row.revenue), [25]);
+  const noData = reportOverview(sources, { ...periods, endDate: '2026-12-06' });
+  assert.equal(noData.metrics.revenue, null);
+  assert.deepEqual(noData.trend, []);
+});
+
+test('04 캠페인 리포트는 시트 GA 전환을 집계하고 05는 매체 전환을 유지한다', () => {
+  const report = { plans: new Map(), records: [by, { ...by, date: '2026-12-06' }] };
+  const filters = { ...periods, campaign: 'WinterKids', mediaAdTypes: ['NV - SA'] };
+  const summary = reportSummary(report, { ...filters, includeWeeklyGa: true });
+  assert.equal(summary.metrics.conversions, 1);
+  assert.equal(summary.weeklyGa[0].weekStart, '2026-11-30');
+  assert.equal(summary.weeklyGa[1].sessions, 20);
+  assert.equal(summary.weeklyGa[1].users, null);
+  assert.deepEqual(reportSummary(report, filters).weeklyGa, []);
+  const tableFilters = { campaign: filters.campaign, endDate: periods.endDate, mediaHistory: [] };
+  assert.equal(reportMediaTable(report, { ...tableFilters, useGaConversions: true }).rows[0].revenue, 50);
+  assert.equal(reportMediaTable(report, tableFilters).rows[0].revenue, 1000);
+});
+
+test('05에서만 HIMA 캠페인 코드의 메타 실적을 Sales에서 히마 WSP로 옮긴다', () => {
+  const records = [
+    row('2026-12-07', '메타', 'BY_PERF_261201_Hima_conversion_MT_RTG', { cost: 350 }),
+    row('2026-12-07', '메타', 'BY_PERF_261201_HimaOther_conversion_MT_RTG', { cost: 150 }),
+  ];
+  const filters = { filterRows: [], campaigns: ['Sales'], mediaFilters: {} };
+  const report04 = classifyReportSources(records, [], filters);
+  const report05 = classifyReportSources(records, [], filters, { includeHimaWsp: true });
+  assert.deepEqual(reportOptions(report04).campaigns, ['Sales']);
+  assert.deepEqual(reportOptions(report05).campaigns, ['히마 WSP', 'Sales']);
+  assert.deepEqual(report05.records.map(record => [record.campaign, record.mediaAdType]), [
+    ['히마 WSP', 'MT - 전환'], ['Sales', 'MT - 전환'],
+  ]);
+  const campaign = '히마 WSP';
+  const summary = reportSummary(report05, { ...periods, campaign, mediaAdTypes: ['MT - 전환'] });
+  assert.equal(summary.metrics.cost, 350);
+  assert.equal(summary.target.cost, null);
+  assert.equal(reportMediaTable(report05, { campaign, endDate: periods.endDate, mediaHistory: [] }).rows[0].cost, 350);
+  assert.equal(reportSummary(report05, { ...periods, campaign: 'all', mediaAdTypes: ['MT - 전환'] }).metrics.cost, 500);
+});
