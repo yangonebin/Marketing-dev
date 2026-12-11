@@ -40,7 +40,10 @@ const getCredentialsPath = () => process.env.GOOGLE_APPLICATION_CREDENTIALS || (
 const creativeDataRoot = process.env.DASHBOARD_UPLOAD_DIR || join(root, '.dashboard-data');
 const creativeImageRoot = join(creativeDataRoot, 'creatives');
 const creativeMetadataPath = join(creativeDataRoot, 'creatives.json');
-const creativePreviewRoot = join(root, '.dashboard-data', 'campaign-creative-preview');
+const localCreativePreviewRoot = join(root, '.dashboard-data', 'campaign-creative-preview');
+const creativePreviewRoot = existsSync(join(localCreativePreviewRoot, 'manifest.json'))
+  ? localCreativePreviewRoot
+  : join(root, 'data', 'campaign-creative-preview');
 const creativePreviewFilename = /^[a-f0-9]{16}\.(?:jpe?g|png)$/;
 const creativeDecks = new Map([
   ['Sales', '1JziKDGuZUi0LZlZEYp0N4rwQ57zNy7g8pXVD4NCnFOU'],
