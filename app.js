@@ -102,6 +102,7 @@ let trendTimeUnit = 'daily';
 let campaignMediaOptions = [];
 let legacyCampaignMediaOptions = [];
 let campaignFilterRows = [];
+let campaignList = [];
 let selectedCampaignMedia = new Set();
 let campaignMetricRequestId = 0;
 let campaignMediaTableRequestId = 0;
@@ -295,7 +296,7 @@ async function loadCampaignMediaMetrics() {
   const mediaKeys = definitions.map(({ key }) => key);
   mediaKeys.forEach(key => document.querySelector(`[data-kpi-key="${key}"]`)?.classList.add('loading'));
   try {
-    const params = new URLSearchParams({ campaign, business, media: [...selectedCampaignMedia].join(','), start: startDate.value, end: endDate.value });
+    const params = new URLSearchParams({ campaign, business, brand: campaignBrand(), media: [...selectedCampaignMedia].join(','), start: startDate.value, end: endDate.value });
     const endpoint = isTestReport() ? '/api/test-report-metrics' : '/api/campaign-media-metrics';
     const response = await fetch(`${endpoint}?${params}`, { headers: { Accept: 'application/json' } });
     const result = await readJsonResponse(response);
@@ -444,7 +445,7 @@ async function loadCampaignMediaTable() {
       .filter(Boolean)
       .map(match => new Date(today.getFullYear(), Number(match[1]) - 1, Number(match[2])));
     const cumulativeStart = operationDates.length ? new Date(Math.min(...operationDates)) : new Date(today.getFullYear(), 0, 1);
-    const params = new URLSearchParams({ campaign, start: toInputDate(cumulativeStart), end: toInputDate(yesterday) });
+    const params = new URLSearchParams({ campaign, brand: campaignBrand(), start: toInputDate(cumulativeStart), end: toInputDate(yesterday) });
     const endpoint = isTestReport() ? '/api/test-report-media-table' : '/api/campaign-media-table';
     const response = await fetch(`${endpoint}?${params}`, { headers: { Accept: 'application/json' } });
     const result = await readJsonResponse(response);
@@ -767,9 +768,10 @@ function renderGoalKpiGaps(rows = []) {
 function updateCampaignDrilldown(level = 'campaign') {
   const businessSelect = document.querySelector('#campaign-business');
   const previousBusiness = businessSelect.value;
-  const campaign = document.querySelector('#campaign-select').value;
-  if (level === 'campaign' && campaignFilterRows.length) {
-    const businesses = getAvailableBusinesses(campaignFilterRows, campaign);
+  const campaignSelect = document.querySelector('#campaign-select');
+  if (level === 'campaign') {
+    const available = getAvailableBusinesses(campaignFilterRows, isTestReport() ? campaignSelect.value : 'all');
+    const businesses = isTestReport() ? available : ['PERF', 'MKT', ...available.filter(business => !['PERF', 'MKT'].includes(business))];
     businessSelect.innerHTML = '<option value="all">통합</option>' + businesses.map(business => {
       const option = document.createElement('option');
       option.value = business;
@@ -780,6 +782,7 @@ function updateCampaignDrilldown(level = 'campaign') {
     businessSelect.disabled = businesses.length === 0;
   }
   const business = businessSelect.value;
+  const campaign = campaignSelect.value;
   campaignMediaOptions = campaignFilterRows.length
     ? getAvailableMedia(campaignFilterRows, campaign, business)
     : legacyCampaignMediaOptions;
@@ -997,6 +1000,25 @@ function updatePeriodStackVisibility() {
 
 const isTestReport = (hash = window.location.hash) => hash === '#test-report';
 const isCampaignReport = (hash = window.location.hash) => hash === '#campaign-report' || isTestReport(hash);
+const campaignBrand = () => isTestReport() ? 'all' : document.querySelector('#campaign-brand').value;
+const campaignOptionsKey = () => isTestReport() ? 'test' : campaignBrand();
+
+function positionCampaignFilters(inHeader, summary) {
+  const header = document.querySelector('.page-header-controls');
+  const brand = document.querySelector('#campaign-brand-filter');
+  const business = document.querySelector('#campaign-business-filter');
+  const campaign = document.querySelector('#campaign-global-filter');
+  const media = document.querySelector('.campaign-media-control');
+  if (inHeader && !header.contains(business)) {
+    header.append(brand, business, campaign, media);
+  } else if (!inHeader && header.contains(business)) {
+    document.querySelector('#test-report-data-label').after(campaign);
+    document.querySelector('#campaign-summary-filters').append(business, media);
+  }
+  brand.hidden = !inHeader;
+  business.hidden = inHeader && !summary;
+  media.hidden = inHeader && !summary;
+}
 
 function showReportView(hash = window.location.hash) {
   const campaignMode = isCampaignReport(hash);
@@ -1034,6 +1056,7 @@ function showReportView(hash = window.location.hash) {
   const gaReportMode = hash === '#ga-report';
   const mediaTabActive = document.querySelector('[data-report-tab="media"]')?.classList.contains('active');
   const mixTabActive = document.querySelector('[data-report-tab="mix"]')?.classList.contains('active');
+  const summaryTabActive = document.querySelector('[data-report-tab="summary"]')?.classList.contains('active');
   document.querySelector('#overview-view').hidden = campaignMode || mediaProductMode || gaReportMode;
   document.querySelector('#media-product-report').hidden = !mediaProductMode;
   document.querySelector('#ga-report').hidden = !gaReportMode;
@@ -1047,12 +1070,14 @@ function showReportView(hash = window.location.hash) {
   document.querySelector('#campaign-unavailable-period').hidden = !campaignMode || !mixTabActive;
   updatePeriodStackVisibility();
   pageHeader.classList.toggle('campaign-period-header', campaignMode);
+  pageHeader.classList.toggle('campaign-overview-header', campaignMode && !testMode);
+  positionCampaignFilters(campaignMode && !testMode, summaryTabActive);
   document.querySelectorAll('.sidebar nav a').forEach(link => link.classList.toggle('active', link.hash === (hash || '#overview')));
   if (hash === '#overview' || (!hash && changedSource)) render();
   if (mediaProductMode) renderMediaProductReport();
   if (gaReportMode) renderGaReport();
   if (campaignMode) {
-    if (campaignOptionsMode !== testMode) loadCampaignOptions();
+    if (campaignOptionsMode !== campaignOptionsKey()) loadCampaignOptions();
     else renderCampaignReport();
     window.requestAnimationFrame(updateCampaignStickyOffsets);
   }
@@ -1082,6 +1107,8 @@ function showCampaignTab(tab, { load = true, persist = true } = {}) {
   document.querySelector('#campaign-fixed-period').hidden = !campaignMode || !media;
   document.querySelector('#campaign-unavailable-period').hidden = !campaignMode || !mix;
   updatePeriodStackVisibility();
+  positionCampaignFilters(campaignMode && !isTestReport(), summary);
+  if (campaignMode) window.requestAnimationFrame(updateCampaignStickyOffsets);
   document.querySelectorAll('[data-report-tab]').forEach(button => {
     const active = button.dataset.reportTab === tab;
     button.classList.toggle('active', active);
@@ -1358,7 +1385,7 @@ async function loadCampaignMediaMix() {
   head.innerHTML = '';
   body.innerHTML = '<tr><td class="empty-state">미디어믹스를 불러오는 중…</td></tr>';
   try {
-    const response = await fetch(`/api/campaign-media-mix?${new URLSearchParams({ campaign })}`, { headers: { Accept: 'application/json' } });
+    const response = await fetch(`/api/campaign-media-mix?${new URLSearchParams({ campaign, brand: campaignBrand() })}`, { headers: { Accept: 'application/json' } });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || '미디어믹스를 불러오지 못했습니다.');
     if (requestId !== campaignMixRequestId) return;
@@ -1400,39 +1427,45 @@ async function loadCampaignMediaMix() {
 let campaignOptionsRequestId = 0;
 let campaignOptionsMode;
 
+function setCampaignChoices(selected) {
+  const select = document.querySelector('#campaign-select');
+  const business = document.querySelector('#campaign-business').value;
+  const available = new Set(campaignFilterRows.filter(row => row.business === business).map(row => row.campaign));
+  const campaigns = isTestReport() || business === 'all' ? campaignList : campaignList.filter(campaign => available.has(campaign));
+  select.replaceChildren(new Option('전체 캠페인', 'all'), ...campaigns.map(campaign => new Option(campaign, campaign)));
+  select.value = campaigns.includes(selected) ? selected : 'all';
+}
+
 async function loadCampaignOptions() {
   const requestId = ++campaignOptionsRequestId;
+  ++campaignMetricRequestId;
+  ++campaignMediaTableRequestId;
   const testMode = isTestReport();
+  const optionsKey = campaignOptionsKey();
   const select = document.querySelector('#campaign-select');
   const savedCampaign = savedCampaignReportState.campaign === '히마 WSP' ? 'Hima WSP' : savedCampaignReportState.campaign;
+  const stillActive = () => requestId === campaignOptionsRequestId && isCampaignReport() && optionsKey === campaignOptionsKey();
   campaignOptionsMode = undefined;
   select.disabled = true;
   select.innerHTML = '<option value="all">캠페인 불러오는 중…</option>';
   try {
-    const response = await fetch(testMode ? '/api/test-report-campaigns' : '/api/campaigns', { headers: { Accept: 'application/json' } });
+    const endpoint = testMode ? '/api/test-report-campaigns' : '/api/campaigns?' + new URLSearchParams({ brand: campaignBrand() });
+    const response = await fetch(endpoint, { headers: { Accept: 'application/json' } });
     const result = await readJsonResponse(response);
-    if (requestId !== campaignOptionsRequestId || testMode !== isTestReport()) return;
+    if (!stillActive()) return;
     if (!response.ok) throw new Error(result.error || '캠페인 목록을 불러오지 못했습니다.');
-    select.innerHTML = [
-      '<option value="all">전체 캠페인</option>',
-      ...result.campaigns.map(campaign => {
-        const option = document.createElement('option');
-        option.value = campaign;
-        option.textContent = campaign;
-        return option.outerHTML;
-      }),
-    ].join('');
     select.disabled = false;
     select.removeAttribute('title');
     renderCampaignSourceStatus(result.skippedTabs);
+    campaignList = result.campaigns;
     campaignFilterRows = result.filterRows ?? [];
     legacyCampaignMediaOptions = result.mediaAdTypes ?? [];
-    select.value = [...select.options].some(option => option.value === savedCampaign) ? savedCampaign : 'all';
-    campaignOptionsMode = testMode;
+    setCampaignChoices(savedCampaign);
+    campaignOptionsMode = optionsKey;
     updateCampaignDrilldown('campaign');
     showCampaignTab(document.querySelector('[data-report-tab].active')?.dataset.reportTab || 'summary');
   } catch (error) {
-    if (requestId !== campaignOptionsRequestId || testMode !== isTestReport()) return;
+    if (!stillActive()) return;
     select.innerHTML = '<option value="all">캠페인 조회 실패</option>';
     select.disabled = true;
     select.title = error.message;
@@ -1513,10 +1546,13 @@ const readCampaignReportState = () => {
   catch { return {}; }
 };
 const savedCampaignReportState = readCampaignReportState();
+const campaignBrandSelect = document.querySelector('#campaign-brand');
+if (['BY', 'BK'].includes(savedCampaignReportState.brand)) campaignBrandSelect.value = savedCampaignReportState.brand;
 const saveCampaignReportState = overrides => {
   const campaignSelect = document.querySelector('#campaign-select');
   const state = {
     campaign: campaignSelect && !campaignSelect.disabled ? campaignSelect.value : savedCampaignReportState.campaign || 'all',
+    brand: campaignBrandSelect.value,
     startDate: startDate?.value || savedCampaignReportState.startDate || '',
     endDate: endDate?.value || savedCampaignReportState.endDate || '',
     preset: selectedPreset,
@@ -1871,7 +1907,18 @@ document.querySelector('#campaign-select').addEventListener('change', () => {
   saveCampaignReportState({ campaign: document.querySelector('#campaign-select').value });
   showCampaignTab(activeTab);
 });
-document.querySelector('#campaign-business').addEventListener('change', () => updateCampaignDrilldown('business'));
+campaignBrandSelect.addEventListener('change', () => {
+  saveCampaignReportState({ brand: campaignBrandSelect.value });
+  loadCampaignOptions();
+});
+document.querySelector('#campaign-business').addEventListener('change', () => {
+  const select = document.querySelector('#campaign-select');
+  if (!isTestReport() && !select.disabled) {
+    setCampaignChoices(select.value);
+    saveCampaignReportState({ campaign: select.value });
+  }
+  updateCampaignDrilldown('business');
+});
 document.querySelector('#campaign-media-trigger').addEventListener('click', () => {
   const options = document.querySelector('#campaign-media-options');
   options.hidden = !options.hidden;

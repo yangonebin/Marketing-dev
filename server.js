@@ -4,7 +4,7 @@ import { getAvailableMedia, parseHistoryRows, parseMediaMixRows, parseMediaMixTa
 import { extname, join, normalize } from 'node:path';
 import { randomUUID, sign } from 'node:crypto';
 import { getCampaignYoy } from './campaign-yoy.js';
-import { classifyReportSources, createReportSource, reportMediaProducts, reportMediaTable, reportOptions, reportOverview, reportSummary } from './campaign-workbook.js';
+import { classifyReportSources, createReportSource, reportForBrand, reportMediaProducts, reportMediaTable, reportOptions, reportOverview, reportSummary } from './campaign-workbook.js';
 import { createAccounts, createAuth } from './auth.js';
 
 function getPort(args = process.argv.slice(2), environment = process.env) {
@@ -728,9 +728,10 @@ const server = createServer(async (request, response) => {
     return;
   }
   if (pathname === '/api/campaigns' || pathname === '/api/test-report-campaigns') {
+    const brand = pathname === '/api/campaigns' ? new URL(request.url, 'http://localhost').searchParams.get('brand') : null;
     try {
       const filters = await getCampaignFilters();
-      const report = await getWorkbookCampaignReport(filters);
+      const report = reportForBrand(await getWorkbookCampaignReport(filters), brand);
       const { campaigns, mediaAdTypes, filterRows } = reportOptions(report);
       response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       response.end(JSON.stringify({ campaigns, mediaAdTypes, filterRows, skippedTabs: report.skippedTabs }));
@@ -758,7 +759,7 @@ const server = createServer(async (request, response) => {
     }
     try {
       const filters = await getCampaignFilters();
-      const report = await getWorkbookCampaignReport(filters);
+      const report = reportForBrand(await getWorkbookCampaignReport(filters), testMode ? null : url.searchParams.get('brand'));
       const availableMedia = getAvailableMedia(reportOptions(report).filterRows, campaign, business);
       const mediaAdTypes = (url.searchParams.get('media') ?? '').split(',').filter(value => availableMedia.includes(value));
       const cutoff = reportYesterday();
@@ -784,7 +785,11 @@ const server = createServer(async (request, response) => {
         '사업부', 'KPI', 'Media - AD Type', '비고', '소재', 'Type', '시작 일', '종료 일', 'Budget', '성/연령', 'Targeting',
         'Imps', 'Click', 'View', 'CPM', 'CPC', 'CPV', 'CTR', 'VTR', '구매', '매출액', 'CVR', 'ROAS',
       ]);
-      const rows = table.rows.filter(row => campaign === 'all' || row.campaign === campaign).map(row => row.values);
+      const brand = url.searchParams.get('brand');
+      const campaigns = ['BY', 'BK'].includes(brand)
+        ? new Set(reportOptions(reportForBrand(await getWorkbookCampaignReport(filters), brand)).campaigns) : null;
+      const rows = table.rows.filter(row => (campaign === 'all' || row.campaign === campaign)
+        && (!campaigns || campaigns.has(row.campaign))).map(row => row.values);
       response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       response.end(JSON.stringify({ campaign, headers: table.headers, rows }));
     } catch (error) {
@@ -800,9 +805,12 @@ const server = createServer(async (request, response) => {
     try {
       const filters = await getCampaignFilters();
       const testMode = pathname === '/api/test-report-media-table';
-      const report = await getWorkbookCampaignReport(filters);
+      const brand = testMode ? null : url.searchParams.get('brand');
+      const report = reportForBrand(await getWorkbookCampaignReport(filters), brand);
+      const campaignNames = ['BY', 'BK'].includes(brand) ? new Set(reportOptions(report).campaigns) : null;
       const result = reportMediaTable(report, {
-        campaign, endDate: reportYesterday(), mediaHistory: filters.historyRows ?? [],
+        campaign, endDate: reportYesterday(),
+        mediaHistory: (filters.historyRows ?? []).filter(row => !campaignNames || campaignNames.has(row.campaign)),
         useGaConversions: !testMode,
       });
       result.skippedTabs = report.skippedTabs;

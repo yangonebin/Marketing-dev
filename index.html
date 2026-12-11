@@ -108,6 +108,10 @@
             </div>
           </div>
           </div>
+          <label id="campaign-brand-filter" class="campaign-primary-filter campaign-global-filter" hidden>
+            <span>구분</span>
+            <select id="campaign-brand"><option value="all">통합</option><option value="BY">BY</option><option value="BK">BK</option></select>
+          </label>
           </div>
         </header>
 
@@ -205,9 +209,9 @@
               <p id="campaign-summary-description" class="panel-subtitle">–는 원본 시트에 조회값이 없는 지표입니다.</p>
             </div>
             <div class="campaign-filter-panel">
-              <p id="campaign-report-data-label" class="campaign-source-label campaign-source-note">Google Sheets 원본 데이터</p>
-              <div class="campaign-filters" aria-label="캠페인 리포트 필터">
-                <label>사업부<select id="campaign-business"><option value="all" selected>통합</option><option value="MKT">MKT</option><option value="PERF">PERF</option></select></label>
+              <a id="campaign-report-data-label" class="campaign-source-label campaign-source-note" href="https://docs.google.com/spreadsheets/d/1AJpOzH3wc3NNxpgaJXPE5F7bshoqLM8L5B9bbadDHK4/edit?gid=1174358383#gid=1174358383" target="_blank" rel="noopener noreferrer">Google Sheets 원본 데이터</a>
+              <div id="campaign-summary-filters" class="campaign-filters" aria-label="캠페인 리포트 필터">
+                <label id="campaign-business-filter">사업부<select id="campaign-business"><option value="all" selected>통합</option><option value="PERF">PERF</option><option value="MKT">MKT</option></select></label>
                 <div class="campaign-media-control">
                   <span>매체</span>
                   <button id="campaign-media-trigger" type="button" aria-expanded="false" aria-controls="campaign-media-options"><strong id="campaign-media-summary">전체 매체</strong><i></i></button>

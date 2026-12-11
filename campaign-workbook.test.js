@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { classifyReportSources, reportMediaProducts, reportMediaTable, reportOptions, reportOverview, reportSummary } from './campaign-workbook.js';
+import { classifyReportSources, reportForBrand, reportMediaProducts, reportMediaTable, reportOptions, reportOverview, reportSummary } from './campaign-workbook.js';
 
 const row = (date, tab, campaignName, metrics) => ({
   date, tab, campaignName, campaign: 'WinterKids', business: 'MKT', kpi: '전환', mediaAdType: 'NV - SA', ...metrics,
@@ -62,4 +62,23 @@ test('Hima WSP를 Sales에서 분리하고 리포트 간 광고비 합계를 유
   const overall = reportSummary(report, { ...periods, campaign: 'all', mediaAdTypes: ['MT - 전환'] });
   assert.equal(overall.metrics.cost, reportOverview({ BY: records, BK: [] }, periods).metrics.cost);
   assert.equal(overall.metrics.cost, reportMediaProducts({ BY: records, BK: [] }, periods).rows[0].cost);
+});
+
+test('04 구분 필터가 BY·BK의 캠페인과 같은 매체의 광고비를 각각 집계한다', () => {
+  const filters = { campaigns: ['Sales', 'WinterKids'], filterRows: [], mediaFilters: {} };
+  const main = row('2026-12-07', '메타', 'BY_PERF_261201_Hima_conversion_MT_RTG', { cost: 350 });
+  const kids = row('2026-12-07', '메타', 'BK_PERF_261201_Sales_conversion_MT_RTG', { cost: 150 });
+  const report = { ...classifyReportSources([main], [kids], filters), skippedTabs: ['A_BY', 'A_BK'] };
+  const byBrand = reportForBrand(report, 'BY');
+  const bkBrand = reportForBrand(report, 'BK');
+  assert.deepEqual(reportOptions(byBrand).campaigns, ['Hima WSP']);
+  assert.deepEqual(reportOptions(bkBrand).campaigns, ['WinterKids']);
+  assert.deepEqual(bkBrand.skippedTabs, ['A_BK']);
+
+  const options = { ...periods, campaign: 'all', mediaAdTypes: ['MT - 전환'] };
+  const byCost = reportSummary(byBrand, options).metrics.cost;
+  const bkCost = reportSummary(bkBrand, options).metrics.cost;
+  assert.equal(byCost, 350);
+  assert.equal(bkCost, 150);
+  assert.equal(byCost + bkCost, reportSummary(reportForBrand(report, 'all'), options).metrics.cost);
 });

@@ -423,8 +423,10 @@ td { padding: 12px 8px; }
 .campaign-primary-filter select:hover, .campaign-primary-filter select:focus { border-color: rgba(124,108,255,.5); box-shadow: 0 9px 24px rgba(0,0,0,.22), 0 0 0 3px rgba(124,108,255,.07); outline: none; }
 #test-report-data-label.source-warning { color: #ffca82; font-size: 12px; }
 .campaign-filter-panel { min-width: 0; }
-.campaign-source-note { max-width: 320px; margin: 0 0 10px auto; color: #929db2; font-size: 10px; text-align: right; overflow-wrap: anywhere; }
+.campaign-source-note { max-width: 320px; margin-left: auto; color: #929db2; font-size: 10px; text-align: right; text-underline-offset: 3px; overflow-wrap: anywhere; }
+.campaign-source-note:hover, .campaign-source-note:focus-visible { color: #f2f1ed; text-decoration: underline; }
 .campaign-source-note.source-warning { color: #ffca82; }
+.campaign-report[data-test-mode="false"] #campaign-summary-tab > .campaign-toolbar { align-items: flex-start; }
 .campaign-global-filter { min-width: 215px; }
 .campaign-global-filter > span { display: block; margin-bottom: 6px; color: #929db2; font-size: 11px; }
 .campaign-global-filter select { min-height: 44px; }
@@ -442,6 +444,18 @@ td { padding: 12px 8px; }
 .campaign-filters select { min-width: 150px; margin-top: 6px; padding: 9px 32px 9px 12px; border-radius: 10px; font-size: 11px; }
 .campaign-media-control { position: relative; min-width: 150px; }
 .campaign-media-control > span { display: block; }
+.campaign-overview-header .page-header-controls { display: flex; flex-wrap: wrap; flex-direction: row; align-items: flex-start; justify-content: flex-start; width: 100%; margin-left: 0; gap: 12px 18px; }
+.campaign-overview-header .overview-period-stack { grid-template-columns: minmax(168px, 1fr); }
+.campaign-overview-header .period-control { min-width: 0; }
+.campaign-overview-header #period-picker { left: 0; right: auto; }
+.campaign-overview-header .overview-period-stack, .campaign-overview-header .campaign-fixed-period { flex: 0 1 176px; min-width: 0; }
+.campaign-overview-header .campaign-global-filter { flex: 0 1 152px; min-width: 128px; width: auto; }
+.campaign-overview-header #campaign-business-filter, .campaign-overview-header .campaign-media-control { flex: 0 1 136px; min-width: 128px; width: auto; }
+.campaign-overview-header .campaign-global-filter > span, .campaign-overview-header #campaign-business-filter, .campaign-overview-header .campaign-media-control > span, .campaign-overview-header .period-control, .campaign-overview-header .campaign-fixed-period { color: #929db2; font-size: 11px; font-weight: 700; }
+.campaign-overview-header .period-label { margin-bottom: 6px; }
+.campaign-overview-header .campaign-global-filter select, .campaign-overview-header #campaign-business, .campaign-overview-header #campaign-media-trigger, .campaign-overview-header .period-trigger, .campaign-overview-header .campaign-fixed-period-box { min-height: 42px; }
+.campaign-overview-header #campaign-business { display: block; width: 100%; margin-top: 6px; padding: 9px 32px 9px 12px; border-radius: 10px; font-size: 13px; }
+.campaign-overview-header #campaign-media-trigger strong { font-size: 12px; }
 #campaign-media-trigger { width: 100%; min-height: 36px; margin-top: 6px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; display: flex; align-items: center; justify-content: space-between; gap: 12px; color: #f2f1ed; background: var(--paper); cursor: pointer; }
 #campaign-media-trigger strong { overflow: hidden; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 #campaign-media-trigger i { width: 7px; height: 7px; border-right: 2px solid #d9e0ef; border-bottom: 2px solid #d9e0ef; transform: rotate(45deg) translateY(-2px); transition: transform .16s ease; }
@@ -560,6 +574,7 @@ td { padding: 12px 8px; }
 @media (max-width: 760px) {
   .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .campaign-toolbar { align-items: stretch; flex-direction: column; }
+  .campaign-report[data-test-mode="false"] .campaign-filter-panel { align-self: flex-end; }
   .page-header-controls { width: 100%; align-items: stretch; flex-direction: column; }
   .overview-period-stack { grid-template-columns: 1fr; min-width: 0; }
   .campaign-global-filter { width: 100%; }

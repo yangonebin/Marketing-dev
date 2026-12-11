@@ -207,7 +207,7 @@ export function classifyReport(records, filters, { winterKidsSource = false } = 
       };
       mappingCache.set(sourceKey, match);
     }
-    return { ...record, ...match };
+    return { ...record, ...match, brand: winterKidsSource ? 'BK' : 'BY' };
   });
   const recordsForReport = mapped.filter(row => {
     if (excludedMedia.get(normalize(row.campaign))?.includes(row.mediaAdType)) return false;
@@ -225,6 +225,17 @@ export function classifyReportSources(records, winterKidsRecords, filters) {
   return {
     plans: main.plans,
     records: [...main.records.filter(row => normalize(row.campaign) !== 'WINTERKIDS'), ...winterKids.records],
+  };
+}
+
+export function reportForBrand(report, brand) {
+  if (brand !== 'BY' && brand !== 'BK') return report;
+  const isWinterKids = campaign => normalize(campaign) === 'WINTERKIDS';
+  const plans = new Map([...report.plans].filter(([, plan]) => isWinterKids(plan.campaign) === (brand === 'BK')));
+  return {
+    plans,
+    records: report.records.filter(row => row.brand === brand),
+    skippedTabs: report.skippedTabs?.filter(tab => tab.endsWith('_' + brand)),
   };
 }
 
