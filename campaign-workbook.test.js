@@ -82,3 +82,21 @@ test('04 구분 필터가 BY·BK의 캠페인과 같은 매체의 광고비를 �
   assert.equal(bkCost, 150);
   assert.equal(byCost + bkCost, reportSummary(reportForBrand(report, 'all'), options).metrics.cost);
 });
+
+test('04 매체 데이터가 기간과 필터 안의 실적만 합산하고 같은 매체의 사업부 행을 합친다', () => {
+  const main = row('2026-12-07', '네이버SA', 'MKT_WINTERKIDS', { cost: 100, gaRevenue: 50 });
+  const perf = { ...main, business: 'PERF', cost: 200, gaRevenue: 100 };
+  const other = { ...perf, mediaAdType: 'MT - 전환', cost: 900 };
+  const outsidePeriod = { ...main, date: '2026-12-06', cost: 400 };
+  const report = { plans: new Map(), records: [main, perf, other, outsidePeriod] };
+  const filters = { campaign: 'all', startDate: main.date, endDate: main.date, mediaAdTypes: [main.mediaAdType],
+    mediaHistory: [main, outsidePeriod], useGaConversions: true, combineBusinesses: true };
+  const both = reportMediaTable(report, filters);
+  assert.equal(both.rows.length, 1);
+  assert.equal(both.rows[0].cost, 300);
+  assert.equal(both.rows[0].roas, 50);
+  assert.deepEqual(both.dailyMedia.map(row => row.metricDate), [main.date, main.date]);
+  assert.deepEqual(both.mediaHistory, [main]);
+  assert.equal(reportMediaTable(report, { ...filters, business: 'PERF' }).weeklyTotal.cost, 200);
+  assert.deepEqual(reportMediaTable(report, { ...filters, mediaAdTypes: [] }).rows, []);
+});

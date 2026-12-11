@@ -786,10 +786,17 @@ const server = createServer(async (request, response) => {
         'Imps', 'Click', 'View', 'CPM', 'CPC', 'CPV', 'CTR', 'VTR', '구매', '매출액', 'CVR', 'ROAS',
       ]);
       const brand = url.searchParams.get('brand');
+      const business = url.searchParams.get('business') || 'all';
+      const media = url.searchParams.get('media');
+      const mediaAdTypes = media === null ? null : new Set(media.split(',').filter(Boolean));
+      const businessColumn = table.headers.indexOf('사업부');
+      const mediaColumn = table.headers.indexOf('Media - AD Type');
       const campaigns = ['BY', 'BK'].includes(brand)
         ? new Set(reportOptions(reportForBrand(await getWorkbookCampaignReport(filters), brand)).campaigns) : null;
       const rows = table.rows.filter(row => (campaign === 'all' || row.campaign === campaign)
-        && (!campaigns || campaigns.has(row.campaign))).map(row => row.values);
+        && (!campaigns || campaigns.has(row.campaign))
+        && (business === 'all' || row.values[businessColumn] === business)
+        && (!mediaAdTypes || mediaAdTypes.has(row.values[mediaColumn]))).map(row => row.values);
       response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       response.end(JSON.stringify({ campaign, headers: table.headers, rows }));
     } catch (error) {
@@ -802,16 +809,29 @@ const server = createServer(async (request, response) => {
   if (pathname === '/api/campaign-media-table' || pathname === '/api/test-report-media-table') {
     const url = new URL(request.url, `http://${request.headers.host}`);
     const campaign = url.searchParams.get('campaign')?.trim() || 'all';
+    const testMode = pathname === '/api/test-report-media-table';
+    const startDate = testMode ? null : url.searchParams.get('start');
+    const endDate = testMode ? null : url.searchParams.get('end');
+    const validDate = value => /^\d{4}-\d{2}-\d{2}$/.test(value ?? '') && Number.isFinite(Date.parse(value))
+      && new Date(value).toISOString().slice(0, 10) === value;
+    if ((startDate !== null || endDate !== null) && (!validDate(startDate) || !validDate(endDate) || startDate > endDate)) {
+      response.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+      response.end(JSON.stringify({ error: '조회 기간이 올바르지 않습니다.' }));
+      return;
+    }
     try {
       const filters = await getCampaignFilters();
-      const testMode = pathname === '/api/test-report-media-table';
       const brand = testMode ? null : url.searchParams.get('brand');
       const report = reportForBrand(await getWorkbookCampaignReport(filters), brand);
       const campaignNames = ['BY', 'BK'].includes(brand) ? new Set(reportOptions(report).campaigns) : null;
+      const business = testMode ? 'all' : url.searchParams.get('business') || 'all';
+      const media = testMode ? null : url.searchParams.get('media');
+      const cutoff = reportYesterday();
       const result = reportMediaTable(report, {
-        campaign, endDate: reportYesterday(),
+        campaign, business, mediaAdTypes: media === null ? null : media.split(',').filter(Boolean),
+        startDate: startDate ?? '', endDate: endDate && endDate < cutoff ? endDate : cutoff,
         mediaHistory: (filters.historyRows ?? []).filter(row => !campaignNames || campaignNames.has(row.campaign)),
-        useGaConversions: !testMode,
+        useGaConversions: !testMode, combineBusinesses: !testMode,
       });
       result.skippedTabs = report.skippedTabs;
       response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
