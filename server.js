@@ -4,7 +4,8 @@ import { getAvailableMedia, parseHistoryRows, parseMediaMixRows, parseMediaMixTa
 import { extname, join, normalize } from 'node:path';
 import { randomUUID, sign } from 'node:crypto';
 import { getCampaignYoy } from './campaign-yoy.js';
-import { classifyReportSources, createReportSource, reportForBrand, reportMediaProducts, reportMediaTable, reportOptions, reportOverview, reportSummary } from './campaign-workbook.js';
+import { classifyReportSources, compareCampaignRevenue, createReportSource, reportCampaignCreatives, reportForBrand, reportMediaProducts, reportMediaTable, reportOptions, reportOverview, reportSummary } from './campaign-workbook.js';
+import { parseCampaignQuestion } from './campaign-questions.js';
 import { createAccounts, createAuth } from './auth.js';
 
 function getPort(args = process.argv.slice(2), environment = process.env) {
@@ -39,6 +40,17 @@ const getCredentialsPath = () => process.env.GOOGLE_APPLICATION_CREDENTIALS || (
 const creativeDataRoot = process.env.DASHBOARD_UPLOAD_DIR || join(root, '.dashboard-data');
 const creativeImageRoot = join(creativeDataRoot, 'creatives');
 const creativeMetadataPath = join(creativeDataRoot, 'creatives.json');
+const creativePreviewRoot = join(root, '.dashboard-data', 'campaign-creative-preview');
+const creativePreviewFilename = /^[a-f0-9]{16}\.(?:jpe?g|png)$/;
+const creativeDecks = new Map([
+  ['Sales', '1JziKDGuZUi0LZlZEYp0N4rwQ57zNy7g8pXVD4NCnFOU'],
+  ['InvisibleWhite', '1s-jPg8bTtpPxNs0Ai1SQqmTv3WrqueSUbEv_JBJNQqo'],
+  ['Diafuse', '1d61VFxYv_5m21GVgGNE8XYBqZwrSkC78XeTHtVWlCkg'],
+  ['Skyweb', '1NJyTW_fIx1nPQt_MOSv8NLwqjvDGrUt218mnAKWFNDk'],
+  ['Stonemaster', '1k_NGT85xrqGx2eYfGsFDhUMDzo7YEiPM6LvVZcKUveM'],
+  ['Hima WSP', '1lcZaWrgI47oyXOtup0JgBQ-TbZZaz3Gs1QqLnmnKzu8'],
+  ['Toughshield', '1BoM2N6REsqhCwlbBxREzyxX14TTvk7Uw_QqA_tRy8OY'],
+]);
 const contentTypes = {
   '.css': 'text/css; charset=utf-8',
   '.html': 'text/html; charset=utf-8',
@@ -210,6 +222,8 @@ async function getWorkbookCampaignReport(filters) {
 }
 
 const reportYesterday = () => new Date(Date.now() + 9 * 3600000 - 86400000).toISOString().slice(0, 10);
+const isCalendarDate = value => /^\d{4}-\d{2}-\d{2}$/.test(value ?? '') && Number.isFinite(Date.parse(value))
+  && new Date(value).toISOString().slice(0, 10) === value;
 
 async function getOverviewMetrics({ business, startDate, endDate, useGaTotalRevenue = false }) {
   const accessToken = await getGoogleAccessToken('https://www.googleapis.com/auth/bigquery.readonly');
@@ -492,6 +506,37 @@ const server = createServer(async (request, response) => {
     json(405, { error: '허용되지 않은 요청입니다.' });
     return;
   }
+  if (pathname === '/api/campaign-question') {
+    if (request.method !== 'POST') {
+      json(405, { error: '허용되지 않은 요청입니다.' });
+      return;
+    }
+    let body;
+    try { body = await readJsonBody(request, 4096); }
+    catch { json(400, { error: '질문을 확인해 주세요.' }); return; }
+    const question = typeof body?.question === 'string' ? body.question.trim() : '';
+    if (!question || question.length > 500) {
+      json(400, { error: '질문은 1~500자로 입력해 주세요.' });
+      return;
+    }
+    try {
+      const report = await getWorkbookCampaignReport(await getCampaignFilters());
+      const parsed = parseCampaignQuestion(question, {
+        campaigns: reportOptions(report).campaigns,
+        selectedCampaign: body.selectedCampaign,
+        latestDate: reportYesterday(),
+      });
+      if (parsed.clarification) {
+        json(200, { clarification: parsed.clarification });
+        return;
+      }
+      json(200, { scope: parsed, results: compareCampaignRevenue(report, parsed) });
+    } catch (error) {
+      console.error('Campaign question error:', error.message);
+      json(502, { error: '성과 데이터를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.' });
+    }
+    return;
+  }
   if (pathname === '/api/account') {
     const user = auth.user(request);
     if (request.method === 'GET') { json(200, { username: accounts.find(user)?.username }); return; }
@@ -504,6 +549,54 @@ const server = createServer(async (request, response) => {
       response.setHeader('Set-Cookie', cookie('', 0));
       json(200, { ok: true });
     } catch (error) { json(400, { error: error.message }); }
+    return;
+  }
+  if (pathname.startsWith('/api/campaign-creative-image/')) {
+    const filename = pathname.slice('/api/campaign-creative-image/'.length);
+    const imagePath = join(creativePreviewRoot, filename);
+    if (!creativePreviewFilename.test(filename) || !existsSync(imagePath) || !statSync(imagePath).isFile()) {
+      json(404, { error: '소재 이미지를 찾을 수 없습니다.' });
+      return;
+    }
+    response.writeHead(200, {
+      'Content-Type': filename.endsWith('.png') ? 'image/png' : 'image/jpeg',
+    });
+    createReadStream(imagePath).pipe(response);
+    return;
+  }
+  if (pathname === '/api/campaign-creative-performance') {
+    const params = new URL(request.url, 'http://localhost').searchParams;
+    const campaign = params.get('campaign');
+    const deck = creativeDecks.get(campaign);
+    if (!deck) {
+      json(200, { rows: [], sourceUrl: null });
+      return;
+    }
+    const startDate = params.get('start');
+    const endDate = params.get('end');
+    if (!isCalendarDate(startDate) || !isCalendarDate(endDate) || startDate > endDate) {
+      json(400, { error: '조회 기간이 올바르지 않습니다.' });
+      return;
+    }
+    try {
+      const report = reportForBrand(await getWorkbookCampaignReport(await getCampaignFilters()), params.get('brand'));
+      const business = params.get('business') || 'all';
+      const mediaAdTypes = (params.get('media') ?? '').split(',').filter(Boolean);
+      const rows = reportCampaignCreatives(report, { campaign, business, mediaAdTypes, startDate, endDate: [endDate, reportYesterday()].sort()[0] });
+      const manifestPath = join(creativePreviewRoot, 'manifest.json');
+      const previews = existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath, 'utf8')) : {};
+      json(200, {
+        sourceUrl: 'https://docs.google.com/presentation/d/' + deck + '/edit',
+        rows: rows.map(row => {
+          const index = previews[campaign]?.[row.tab];
+          const filename = index && Object.hasOwn(index, row.adName) ? index[row.adName] : '';
+          return { ...row, imageUrl: creativePreviewFilename.test(filename) ? '/api/campaign-creative-image/' + filename : null };
+        }),
+      });
+    } catch (error) {
+      console.error('Campaign creative performance error:', error.message);
+      json(502, { error: '소재 성과를 불러오지 못했습니다.' });
+    }
     return;
   }
   if (pathname === '/api/campaign-creatives') {
@@ -812,9 +905,7 @@ const server = createServer(async (request, response) => {
     const testMode = pathname === '/api/test-report-media-table';
     const startDate = testMode ? null : url.searchParams.get('start');
     const endDate = testMode ? null : url.searchParams.get('end');
-    const validDate = value => /^\d{4}-\d{2}-\d{2}$/.test(value ?? '') && Number.isFinite(Date.parse(value))
-      && new Date(value).toISOString().slice(0, 10) === value;
-    if ((startDate !== null || endDate !== null) && (!validDate(startDate) || !validDate(endDate) || startDate > endDate)) {
+    if ((startDate !== null || endDate !== null) && (!isCalendarDate(startDate) || !isCalendarDate(endDate) || startDate > endDate)) {
       response.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
       response.end(JSON.stringify({ error: '조회 기간이 올바르지 않습니다.' }));
       return;
@@ -845,7 +936,7 @@ const server = createServer(async (request, response) => {
   }
   const requestedPath = pathname === '/' ? 'index.html' : pathname === '/login' ? 'login.html' : pathname.slice(1);
   const publicAssets = /^assets\/[a-zA-Z0-9_-]+\.(png|jpg|jpeg|svg|webp|gif)$/.test(requestedPath);
-  const frontendFiles = new Set(['index.html', 'login.html', 'styles.css', 'account.css', 'account.js', 'app.js', 'metrics.js', 'campaign-filters.js', 'date-ranges.js']);
+  const frontendFiles = new Set(['index.html', 'login.html', 'styles.css', 'account.css', 'account.js', 'app.js', 'metrics.js', 'campaign-filters.js', 'date-ranges.js', 'campaign-chat.js']);
   if (!frontendFiles.has(requestedPath) && !publicAssets) { response.writeHead(404); response.end('Not found'); return; }
   const filePath = normalize(join(root, requestedPath));
 

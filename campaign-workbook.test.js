@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { classifyReportSources, reportForBrand, reportMediaProducts, reportMediaTable, reportOptions, reportOverview, reportSummary } from './campaign-workbook.js';
+import { classifyReportSources, reportCampaignCreatives, reportForBrand, reportMediaProducts, reportMediaTable, reportOptions, reportOverview, reportSummary } from './campaign-workbook.js';
 
 const row = (date, tab, campaignName, metrics) => ({
   date, tab, campaignName, campaign: 'WinterKids', business: 'MKT', kpi: '전환', mediaAdType: 'NV - SA', ...metrics,
@@ -31,7 +31,13 @@ test('04 캠페인 리포트는 시트 GA 전환을 집계하고 05는 매체 �
   const report = { plans: new Map(), records: [by, { ...by, date: '2026-12-06' }] };
   const filters = { ...periods, campaign: 'WinterKids', mediaAdTypes: ['NV - SA'] };
   const summary = reportSummary(report, { ...filters, includeWeeklyGa: true });
+  assert.equal(summary.metrics.purchases, 3);
+  assert.equal(summary.metrics.mediaRevenue, 500);
+  assert.equal(summary.metrics.cvr, 30);
+  assert.equal(summary.metrics.mediaRoas, 500);
   assert.equal(summary.metrics.conversions, 1);
+  assert.equal(summary.metrics.revenue, 25);
+  assert.equal(summary.metrics.roas, 25);
   assert.equal(summary.weeklyGa[0].weekStart, '2026-11-30');
   assert.equal(summary.weeklyGa[1].sessions, 20);
   assert.equal(summary.weeklyGa[1].users, null);
@@ -99,4 +105,24 @@ test('04 매체 데이터가 기간과 필터 안의 실적만 합산하고 같�
   assert.deepEqual(both.mediaHistory, [main]);
   assert.equal(reportMediaTable(report, { ...filters, business: 'PERF' }).weeklyTotal.cost, 200);
   assert.deepEqual(reportMediaTable(report, { ...filters, mediaAdTypes: [] }).rows, []);
+});
+
+test('캠페인 소재의 기간과 GA 전환을 계산하고 유튜브 영상과 메타 소재만 포함한다', () => {
+  const ad = { ...by, campaign: 'Sales', adName: 'Same name', tab: '메타', date: '2026-12-08' };
+  const records = [
+    ad, { ...ad, date: '2026-12-09', cost: 200, gaRevenue: 75 }, { ...ad, tab: '네이버SA' },
+    { ...ad, date: '2026-12-06' }, { ...ad, campaign: 'WinterKids' },
+    { ...ad, tab: '유튜브', adName: 'VID_Sales_A', mediaAdType: 'YT - VVC' },
+    { ...ad, tab: '유튜브', adName: 'IMG_Sales_A', mediaAdType: 'YT - VVC' },
+    { ...ad, tab: '구글SA', adName: 'VID_Sales_A', mediaAdType: 'YT - SA' },
+    { ...ad, adName: '정산금액' },
+  ];
+  const rows = reportCampaignCreatives({ records }, { ...periods, campaign: 'Sales', mediaAdTypes: [ad.mediaAdType, 'YT - VVC', 'YT - SA'] });
+  assert.deepEqual(rows.map(row => row.tab), ['메타', '유튜브']);
+  assert.equal(rows[0].tab, '메타');
+  assert.equal(rows[0].cost, 300);
+  assert.equal(rows[0].gaRevenue, 100);
+  assert.equal(rows[0].roas, 1000 / 300 * 100);
+  assert.equal(rows[0].startDate, '2026-12-08');
+  assert.equal(rows[0].endDate, '2026-12-09');
 });

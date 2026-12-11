@@ -294,6 +294,53 @@ export function reportOverview(sources, period) {
   return { metrics: gaWithMediaRates(sum(rows)), trend, channels };
 }
 
+export function compareCampaignRevenue({ records }, { campaign, previous, current, metrics, direction }) {
+  const sales = records.filter(row => campaign === 'all' || row.campaign === campaign);
+  const byMedia = period => new Map([...group(sales.filter(row => row.date >= period.start && row.date <= period.end), ['tab']).values()]
+    .map(row => [row.tab, row]));
+  const before = byMedia(previous);
+  const after = byMedia(current);
+  const media = new Set([...before.keys(), ...after.keys()]);
+  return metrics.map(metric => {
+    let missing = 0;
+    const rows = [];
+    for (const channel of media) {
+      const previousRevenue = before.get(channel)?.[metric];
+      const currentRevenue = after.get(channel)?.[metric];
+      if (previousRevenue == null || currentRevenue == null) {
+        missing++;
+        continue;
+      }
+      const change = currentRevenue - previousRevenue;
+      if ((direction === 'decrease' && change >= 0) || (direction === 'increase' && change <= 0)) continue;
+      rows.push({ media: channel, previous: previousRevenue, current: currentRevenue, change,
+        percent: previousRevenue ? change / Math.abs(previousRevenue) * 100 : null });
+    }
+    rows.sort((a, b) => (direction === 'decrease' ? a.change - b.change : b.change - a.change)
+      || a.media.localeCompare(b.media, 'ko'));
+    return { metric, rows, missing };
+  });
+}
+
+export function reportCampaignCreatives({ records }, { campaign, business, mediaAdTypes, startDate, endDate }) {
+  const selectedMedia = new Set(mediaAdTypes);
+  const creatives = records.filter(row => row.campaign === campaign && row.adName && !/^(정산금액|정산용)$/.test(row.adName)
+    && (row.tab === '메타' || (row.tab === '유튜브' && /^VID(?:EO)?_/i.test(row.adName)))
+    && (business === 'all' || row.business === business) && selectedMedia.has(row.mediaAdType)
+    && row.date >= startDate && row.date <= endDate);
+  const keys = ['tab', 'adName'];
+  const periods = new Map();
+  for (const row of creatives) {
+    const key = keyOf(row, keys);
+    const period = periods.get(key) ?? { startDate: row.date, endDate: row.date };
+    if (row.date < period.startDate) period.startDate = row.date;
+    if (row.date > period.endDate) period.endDate = row.date;
+    periods.set(key, period);
+  }
+  return [...group(creatives, keys)].map(([key, totals]) => ({ ...rates(totals), campaign, ...periods.get(key) }))
+    .sort((first, second) => (second.cost ?? 0) - (first.cost ?? 0) || first.adName.localeCompare(second.adName, 'ko'));
+}
+
 export function reportMediaProducts(sources, period) {
   const records = recordsInPeriod(sources, period);
   const mediaValues = ({ cost, impressions, clicks, views }) => ({ cost: cost ?? 0, impressions: impressions ?? 0, clicks: clicks ?? 0, views: views ?? 0 });
