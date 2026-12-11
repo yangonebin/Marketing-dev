@@ -277,12 +277,14 @@ function renderCampaignReport() {
   loadCampaignMediaMetrics();
 }
 
-function renderTestReportSourceStatus(skippedTabs = []) {
-  const label = document.querySelector('#test-report-data-label');
-  label.textContent = skippedTabs.length
+function renderCampaignSourceStatus(skippedTabs = []) {
+  const text = skippedTabs.length
     ? `합계 제외 · ${skippedTabs.join(', ')} (원본 헤더 오류)`
     : 'Google Sheets 원본 데이터';
-  label.classList.toggle('source-warning', skippedTabs.length > 0);
+  document.querySelectorAll('.campaign-source-label').forEach(label => {
+    label.textContent = text;
+    label.classList.toggle('source-warning', skippedTabs.length > 0);
+  });
 }
 
 async function loadCampaignMediaMetrics() {
@@ -299,7 +301,7 @@ async function loadCampaignMediaMetrics() {
     const result = await readJsonResponse(response);
     if (!response.ok) throw new Error(result.error || '매체 데이터를 불러오지 못했습니다.');
     if (requestId !== campaignMetricRequestId) return;
-    renderTestReportSourceStatus(result.skippedTabs);
+    renderCampaignSourceStatus(result.skippedTabs);
     if (isTestReport() && !Object.hasOwn(result.metrics, 'mediaRevenue')) {
       try {
         await loadLegacyMediaRevenue(result, params);
@@ -448,7 +450,7 @@ async function loadCampaignMediaTable() {
     const result = await readJsonResponse(response);
     if (!response.ok) throw new Error(result.error || '매체 데이터를 불러오지 못했습니다.');
     if (requestId !== campaignMediaTableRequestId) return;
-    renderTestReportSourceStatus(result.skippedTabs);
+    renderCampaignSourceStatus(result.skippedTabs);
     renderBusinessProgress(result.businessProgress ?? [], result.rows);
     renderGoalKpiGaps(result.rows);
     latestWeeklyMediaRows = result.weeklyMedia ?? [];
@@ -1004,7 +1006,8 @@ function showReportView(hash = window.location.hash) {
   report.dataset.testMode = String(testMode);
   document.querySelectorAll('[data-report-cpo]').forEach(header => { header.hidden = testMode; });
   document.querySelectorAll('[data-report-purchase-group]').forEach(header => { header.colSpan = testMode ? testPurchaseColumns.length : purchaseColumns.length; });
-  document.querySelector('#test-report-data-label').hidden = !campaignMode;
+  document.querySelector('#test-report-data-label').hidden = !testMode;
+  document.querySelector('#campaign-report-data-label').hidden = testMode;
   document.querySelector('#campaign-report-title').textContent = testMode ? '테스트 리포트' : '캠페인 성과 리포트';
   const salesRule = 'SALES에는 다른 캠페인으로 분류되지 않은 실적을 집계합니다.';
   document.querySelector('#campaign-summary-description').textContent = testMode ? salesRule : '–는 원본 시트에 조회값이 없는 지표입니다.';
@@ -1401,7 +1404,7 @@ async function loadCampaignOptions() {
   const requestId = ++campaignOptionsRequestId;
   const testMode = isTestReport();
   const select = document.querySelector('#campaign-select');
-  const savedCampaign = savedCampaignReportState.campaign;
+  const savedCampaign = savedCampaignReportState.campaign === '히마 WSP' ? 'Hima WSP' : savedCampaignReportState.campaign;
   campaignOptionsMode = undefined;
   select.disabled = true;
   select.innerHTML = '<option value="all">캠페인 불러오는 중…</option>';
@@ -1421,7 +1424,7 @@ async function loadCampaignOptions() {
     ].join('');
     select.disabled = false;
     select.removeAttribute('title');
-    renderTestReportSourceStatus(result.skippedTabs);
+    renderCampaignSourceStatus(result.skippedTabs);
     campaignFilterRows = result.filterRows ?? [];
     legacyCampaignMediaOptions = result.mediaAdTypes ?? [];
     select.value = [...select.options].some(option => option.value === savedCampaign) ? savedCampaign : 'all';

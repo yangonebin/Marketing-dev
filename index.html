@@ -38,7 +38,7 @@
             <h1>SUMMARY</h1>
           </div>
           <div class="page-header-controls">
-          <span id="test-report-data-label" hidden>Google Sheets 원본 데이터</span>
+          <span id="test-report-data-label" class="campaign-source-label" hidden>Google Sheets 원본 데이터</span>
           <label id="campaign-global-filter" class="campaign-primary-filter campaign-global-filter" hidden>
             <span>캠페인</span>
             <select id="campaign-select" disabled><option value="all">캠페인 불러오는 중…</option></select>
@@ -204,12 +204,15 @@
               </div>
               <p id="campaign-summary-description" class="panel-subtitle">–는 원본 시트에 조회값이 없는 지표입니다.</p>
             </div>
-            <div class="campaign-filters" aria-label="캠페인 리포트 필터">
-              <label>사업부<select id="campaign-business"><option value="all" selected>통합</option><option value="MKT">MKT</option><option value="PERF">PERF</option></select></label>
-              <div class="campaign-media-control">
-                <span>매체</span>
-                <button id="campaign-media-trigger" type="button" aria-expanded="false" aria-controls="campaign-media-options"><strong id="campaign-media-summary">전체 매체</strong><i></i></button>
-                <div id="campaign-media-options" class="campaign-media-options" hidden></div>
+            <div class="campaign-filter-panel">
+              <p id="campaign-report-data-label" class="campaign-source-label campaign-source-note">Google Sheets 원본 데이터</p>
+              <div class="campaign-filters" aria-label="캠페인 리포트 필터">
+                <label>사업부<select id="campaign-business"><option value="all" selected>통합</option><option value="MKT">MKT</option><option value="PERF">PERF</option></select></label>
+                <div class="campaign-media-control">
+                  <span>매체</span>
+                  <button id="campaign-media-trigger" type="button" aria-expanded="false" aria-controls="campaign-media-options"><strong id="campaign-media-summary">전체 매체</strong><i></i></button>
+                  <div id="campaign-media-options" class="campaign-media-options" hidden></div>
+                </div>
               </div>
             </div>
           </div>

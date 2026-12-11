@@ -41,23 +41,25 @@ test('04 캠페인 리포트는 시트 GA 전환을 집계하고 05는 매체 �
   assert.equal(reportMediaTable(report, tableFilters).rows[0].revenue, 1000);
 });
 
-test('05에서만 HIMA 캠페인 코드의 메타 실적을 Sales에서 히마 WSP로 옮긴다', () => {
+test('Hima WSP를 Sales에서 분리하고 리포트 간 광고비 합계를 유지한다', () => {
   const records = [
     row('2026-12-07', '메타', 'BY_PERF_261201_Hima_conversion_MT_RTG', { cost: 350 }),
     row('2026-12-07', '메타', 'BY_PERF_261201_HimaOther_conversion_MT_RTG', { cost: 150 }),
   ];
   const filters = { filterRows: [], campaigns: ['Sales'], mediaFilters: {} };
-  const report04 = classifyReportSources(records, [], filters);
-  const report05 = classifyReportSources(records, [], filters, { includeHimaWsp: true });
-  assert.deepEqual(reportOptions(report04).campaigns, ['Sales']);
-  assert.deepEqual(reportOptions(report05).campaigns, ['히마 WSP', 'Sales']);
-  assert.deepEqual(report05.records.map(record => [record.campaign, record.mediaAdType]), [
-    ['히마 WSP', 'MT - 전환'], ['Sales', 'MT - 전환'],
+  const report = classifyReportSources(records, [], filters);
+  assert.deepEqual(reportOptions(report).campaigns, ['Hima WSP', 'Sales']);
+  assert.deepEqual(report.records.map(record => [record.campaign, record.mediaAdType]), [
+    ['Hima WSP', 'MT - 전환'], ['Sales', 'MT - 전환'],
   ]);
-  const campaign = '히마 WSP';
-  const summary = reportSummary(report05, { ...periods, campaign, mediaAdTypes: ['MT - 전환'] });
+  const campaign = 'Hima WSP';
+  const summary = reportSummary(report, { ...periods, campaign, mediaAdTypes: ['MT - 전환'] });
   assert.equal(summary.metrics.cost, 350);
   assert.equal(summary.target.cost, null);
-  assert.equal(reportMediaTable(report05, { campaign, endDate: periods.endDate, mediaHistory: [] }).rows[0].cost, 350);
-  assert.equal(reportSummary(report05, { ...periods, campaign: 'all', mediaAdTypes: ['MT - 전환'] }).metrics.cost, 500);
+  const tableFilters = { campaign, endDate: periods.endDate, mediaHistory: [] };
+  assert.equal(reportMediaTable(report, tableFilters).rows[0].cost, 350);
+  assert.equal(reportMediaTable(report, { ...tableFilters, useGaConversions: true }).rows[0].cost, 350);
+  const overall = reportSummary(report, { ...periods, campaign: 'all', mediaAdTypes: ['MT - 전환'] });
+  assert.equal(overall.metrics.cost, reportOverview({ BY: records, BK: [] }, periods).metrics.cost);
+  assert.equal(overall.metrics.cost, reportMediaProducts({ BY: records, BK: [] }, periods).rows[0].cost);
 });

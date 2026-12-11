@@ -1,7 +1,7 @@
 const winterKidsStartDate = '2026-09-01';
 const sheetsScope = 'https://www.googleapis.com/auth/spreadsheets.readonly';
 const unclassified = '미분류';
-const himaWspCampaign = '히마 WSP';
+const himaWspCampaign = 'Hima WSP';
 const dimensions = ['campaign', 'business', 'kpi', 'mediaAdType'];
 const excludedMedia = new Map([
   ['INVISIBLEWHITE', ['카카오 - 미분류', '메타 - 미분류']],
@@ -149,7 +149,7 @@ export function createReportSource(getToken, spreadsheetId) {
   };
 }
 
-export function classifyReport(records, filters, { winterKidsSource = false, includeHimaWsp = false } = {}) {
+export function classifyReport(records, filters, { winterKidsSource = false } = {}) {
   const plans = new Map();
   for (const row of filters.filterRows) {
     const key = keyOf(row);
@@ -183,7 +183,7 @@ export function classifyReport(records, filters, { winterKidsSource = false, inc
       const [brand, , dateCode, campaignCode] = name.split('_');
       const normalizedCode = normalize(campaignCode);
       const hasCampaignCode = /^\d{6}$/.test(dateCode ?? '');
-      const isHimaWsp = includeHimaWsp && brand === 'BY' && hasCampaignCode && ['HIMA', 'HIMAWSP'].includes(normalizedCode);
+      const isHimaWsp = !winterKidsSource && brand === 'BY' && hasCampaignCode && ['HIMA', 'HIMAWSP'].includes(normalizedCode);
       const namedCampaign = isHimaWsp ? himaWspCampaign : hasCampaignCode ? campaignsByKey.get(normalizedCode) : undefined;
       const campaign = winterKidsSource ? winterKids : (namedCampaign !== sales ? namedCampaign : undefined)
         ?? nonSalesCampaignKeys.find(([, key]) => normalizedName.includes(key))?.[0] ?? sales;
@@ -218,8 +218,8 @@ export function classifyReport(records, filters, { winterKidsSource = false, inc
   return { plans, records: recordsForReport };
 }
 
-export function classifyReportSources(records, winterKidsRecords, filters, options) {
-  const main = classifyReport(records, filters, options);
+export function classifyReportSources(records, winterKidsRecords, filters) {
+  const main = classifyReport(records, filters);
   const inCampaignPeriod = winterKidsRecords.filter(row => row.date >= winterKidsStartDate);
   const winterKids = classifyReport(inCampaignPeriod, filters, { winterKidsSource: true });
   return {

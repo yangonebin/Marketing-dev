@@ -199,14 +199,12 @@ async function getCampaignFilters() {
 }
 
 const getReportRecords = createReportSource(getGoogleAccessToken, campaignSheet.spreadsheetId);
-const mappedReports = new Map();
-async function getWorkbookCampaignReport(filters, { includeHimaWsp = false } = {}) {
+let mappedReport;
+async function getWorkbookCampaignReport(filters) {
   const records = await getReportRecords();
-  let mappedReport = mappedReports.get(includeHimaWsp);
   if (mappedReport?.records !== records || mappedReport?.filters !== filters) {
-    const report = classifyReportSources(records.BY, records.BK, filters, { includeHimaWsp });
+    const report = classifyReportSources(records.BY, records.BK, filters);
     mappedReport = { records, filters, report: { ...report, skippedTabs: records.skippedTabs } };
-    mappedReports.set(includeHimaWsp, mappedReport);
   }
   return mappedReport.report;
 }
@@ -732,7 +730,7 @@ const server = createServer(async (request, response) => {
   if (pathname === '/api/campaigns' || pathname === '/api/test-report-campaigns') {
     try {
       const filters = await getCampaignFilters();
-      const report = await getWorkbookCampaignReport(filters, { includeHimaWsp: pathname === '/api/test-report-campaigns' });
+      const report = await getWorkbookCampaignReport(filters);
       const { campaigns, mediaAdTypes, filterRows } = reportOptions(report);
       response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       response.end(JSON.stringify({ campaigns, mediaAdTypes, filterRows, skippedTabs: report.skippedTabs }));
@@ -760,7 +758,7 @@ const server = createServer(async (request, response) => {
     }
     try {
       const filters = await getCampaignFilters();
-      const report = await getWorkbookCampaignReport(filters, { includeHimaWsp: testMode });
+      const report = await getWorkbookCampaignReport(filters);
       const availableMedia = getAvailableMedia(reportOptions(report).filterRows, campaign, business);
       const mediaAdTypes = (url.searchParams.get('media') ?? '').split(',').filter(value => availableMedia.includes(value));
       const cutoff = reportYesterday();
@@ -802,7 +800,7 @@ const server = createServer(async (request, response) => {
     try {
       const filters = await getCampaignFilters();
       const testMode = pathname === '/api/test-report-media-table';
-      const report = await getWorkbookCampaignReport(filters, { includeHimaWsp: testMode });
+      const report = await getWorkbookCampaignReport(filters);
       const result = reportMediaTable(report, {
         campaign, endDate: reportYesterday(), mediaHistory: filters.historyRows ?? [],
         useGaConversions: !testMode,
