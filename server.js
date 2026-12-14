@@ -1,11 +1,12 @@
-import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { getAvailableMedia, parseHistoryRows, parseMediaMixRows, parseMediaMixTable, selectMediaMixColumns } from './campaign-filters.js';
 import { extname, join, normalize } from 'node:path';
 import { randomUUID, sign } from 'node:crypto';
 import { getCampaignYoy } from './campaign-yoy.js';
-import { classifyReportSources, compareCampaignRevenue, createReportSource, reportCampaignCreatives, reportForBrand, reportMediaProducts, reportMediaTable, reportOptions, reportOverview, reportSummary } from './campaign-workbook.js';
-import { parseCampaignQuestion } from './campaign-questions.js';
+import { classifyReportSources, compareCampaignRevenue, createReportSource, reportCampaignCreatives, reportForBrand, reportMediaCatalog, reportMediaProducts, reportMediaSnapshot, reportMediaTable, reportOptions, reportOverview, reportSummary } from './campaign-workbook.js';
+import { isCampaignRevenueComparison, mediaQuestionHelp, parseCampaignQuestion, parseMediaQuestion } from './campaign-questions.js';
+import { resolveMediaQuestion } from './campaign-question-gpt.js';
 import { createAccounts, createAuth } from './auth.js';
 
 function getPort(args = process.argv.slice(2), environment = process.env) {
@@ -40,6 +41,10 @@ const getCredentialsPath = () => process.env.GOOGLE_APPLICATION_CREDENTIALS || (
 const creativeDataRoot = process.env.DASHBOARD_UPLOAD_DIR || join(root, '.dashboard-data');
 const creativeImageRoot = join(creativeDataRoot, 'creatives');
 const creativeMetadataPath = join(creativeDataRoot, 'creatives.json');
+const dailyReportFiles = new Map(['by', 'bk'].map(brand => [
+  `/api/${brand}-daily-reports`, join(creativeDataRoot, `${brand}-daily-reports.json`),
+]));
+const dailyPostLimit = 4;
 const localCreativePreviewRoot = join(root, '.dashboard-data', 'campaign-creative-preview');
 const creativePreviewRoot = existsSync(join(localCreativePreviewRoot, 'manifest.json'))
   ? localCreativePreviewRoot
@@ -509,6 +514,73 @@ const server = createServer(async (request, response) => {
     json(405, { error: '허용되지 않은 요청입니다.' });
     return;
   }
+  const dailyReportFile = dailyReportFiles.get(pathname);
+  if (dailyReportFile) {
+    const method = request.method;
+    if (!['GET', 'POST', 'PUT', 'DELETE'].includes(method)) {
+      json(405, { error: '허용되지 않은 요청입니다.' });
+      return;
+    }
+    const params = new URL(request.url, 'http://localhost').searchParams;
+    const date = params.get('date');
+    const business = params.get('business') ?? 'all';
+    const campaign = params.get('campaign')?.trim() || 'all';
+    if (!isCalendarDate(date) || !['all', 'MKT', 'PERF'].includes(business) || campaign.length > 200) {
+      json(400, { error: '게시 날짜와 게시판 구분을 확인해 주세요.' });
+      return;
+    }
+    const id = params.get('id');
+    const editingNotes = method === 'PUT' && !id;
+    let title, content;
+    if (method === 'POST' || method === 'PUT') {
+      let body;
+      try { body = await readJsonBody(request, 48 * 1024); }
+      catch { json(400, { error: '게시글 내용을 확인해 주세요.' }); return; }
+      title = typeof body?.title === 'string' ? body.title.trim() : '';
+      content = typeof body?.content === 'string' ? body.content.trim() : null;
+      if (content === null || content.length > 10000 || (!editingNotes && (!content || !title || title.length > 100))) {
+        json(400, { error: '제목과 본문 길이를 확인해 주세요.' });
+        return;
+      }
+    }
+    try {
+      const reports = existsSync(dailyReportFile) ? JSON.parse(readFileSync(dailyReportFile, 'utf8')) : {};
+      const scopeKey = (unit) => unit === 'all' && campaign === 'all' ? date : JSON.stringify([date, unit, campaign]);
+      const postKey = scopeKey(business);
+      const notesKey = scopeKey('all');
+      const report = reports[postKey] ?? { notes: '', posts: [] };
+      const campaignReport = postKey === notesKey ? report : reports[notesKey] ?? { notes: '', posts: [] };
+      if (method !== 'GET') {
+        if (method === 'POST') {
+          if (report.posts.length >= dailyPostLimit) {
+            json(409, { error: '선택한 날짜와 탭에 데일리리포트를 4개까지 작성할 수 있습니다.' });
+            return;
+          }
+          report.posts.push({ id: randomUUID(), title, content });
+        } else if (editingNotes) {
+          campaignReport.notes = content;
+        } else {
+          const index = report.posts.findIndex(post => post.id === id);
+          if (index < 0) { json(404, { error: '게시글을 찾을 수 없습니다.' }); return; }
+          if (method === 'DELETE') report.posts.splice(index, 1);
+          else report.posts[index] = { id, title, content };
+        }
+        const key = editingNotes ? notesKey : postKey;
+        const updated = editingNotes ? campaignReport : report;
+        if (updated.notes || updated.posts.length) reports[key] = updated;
+        else delete reports[key];
+        mkdirSync(creativeDataRoot, { recursive: true });
+        const draftFile = dailyReportFile + '.tmp';
+        writeFileSync(draftFile, JSON.stringify(reports, null, 2), 'utf8');
+        renameSync(draftFile, dailyReportFile);
+      }
+      json(method === 'POST' ? 201 : 200, { posts: report.posts, notes: campaignReport.notes, scope: { business, campaign }, limit: dailyPostLimit });
+    } catch (error) {
+      console.error(`Daily report storage error (${pathname}):`, error.code ?? error.name);
+      json(500, { error: '게시글을 불러오거나 저장하지 못했습니다.' });
+    }
+    return;
+  }
   if (pathname === '/api/campaign-question') {
     if (request.method !== 'POST') {
       json(405, { error: '허용되지 않은 요청입니다.' });
@@ -523,6 +595,31 @@ const server = createServer(async (request, response) => {
       return;
     }
     try {
+      if (!isCampaignRevenueComparison(question)) {
+        const latestDate = reportYesterday();
+        const records = await getReportRecords();
+        const mediaNames = reportMediaCatalog(records);
+        let lookup = parseMediaQuestion(question, latestDate, mediaNames);
+        if (!lookup && process.env.OPENAI_API_KEY) {
+          try {
+            lookup = await resolveMediaQuestion(question, latestDate, {
+              apiKey: process.env.OPENAI_API_KEY,
+              model: process.env.OPENAI_REPORT_MODEL || undefined,
+              mediaNames,
+            });
+          } catch {
+            json(502, { error: 'GPT 질문 해석을 완료하지 못했습니다. “어제 네이버 SA 광고비 얼마야?”처럼 기간과 지표를 입력해 보세요.' });
+            return;
+          }
+        }
+        if (!lookup || lookup.clarification) {
+          json(200, { clarification: lookup?.clarification ?? mediaQuestionHelp });
+          return;
+        }
+        const result = reportMediaSnapshot(records, lookup);
+        json(200, { type: 'snapshot', ...result });
+        return;
+      }
       const report = await getWorkbookCampaignReport(await getCampaignFilters());
       const parsed = parseCampaignQuestion(question, {
         campaigns: reportOptions(report).campaigns,
@@ -535,7 +632,7 @@ const server = createServer(async (request, response) => {
       }
       json(200, { scope: parsed, results: compareCampaignRevenue(report, parsed) });
     } catch (error) {
-      console.error('Campaign question error:', error.message);
+      console.error('Campaign question data request failed:', error.name);
       json(502, { error: '성과 데이터를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.' });
     }
     return;
@@ -920,12 +1017,14 @@ const server = createServer(async (request, response) => {
       const campaignNames = ['BY', 'BK'].includes(brand) ? new Set(reportOptions(report).campaigns) : null;
       const business = testMode ? 'all' : url.searchParams.get('business') || 'all';
       const media = testMode ? null : url.searchParams.get('media');
+      const splitConversions = url.searchParams.get('splitConversions') === '1';
+      const cumulative = !testMode && url.searchParams.get('cumulative') === '1';
       const cutoff = reportYesterday();
       const result = reportMediaTable(report, {
         campaign, business, mediaAdTypes: media === null ? null : media.split(',').filter(Boolean),
         startDate: startDate ?? '', endDate: endDate && endDate < cutoff ? endDate : cutoff,
         mediaHistory: (filters.historyRows ?? []).filter(row => !campaignNames || campaignNames.has(row.campaign)),
-        useGaConversions: !testMode, combineBusinesses: !testMode,
+        useGaConversions: !testMode && !splitConversions, combineBusinesses: !testMode, cumulative,
       });
       result.skippedTabs = report.skippedTabs;
       response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -939,7 +1038,7 @@ const server = createServer(async (request, response) => {
   }
   const requestedPath = pathname === '/' ? 'index.html' : pathname === '/login' ? 'login.html' : pathname.slice(1);
   const publicAssets = /^assets\/[a-zA-Z0-9_-]+\.(png|jpg|jpeg|svg|webp|gif)$/.test(requestedPath);
-  const frontendFiles = new Set(['index.html', 'login.html', 'styles.css', 'account.css', 'account.js', 'app.js', 'metrics.js', 'campaign-filters.js', 'date-ranges.js', 'campaign-chat.js']);
+  const frontendFiles = new Set(['index.html', 'login.html', 'styles.css', 'account.css', 'account.js', 'app.js', 'metrics.js', 'campaign-filters.js', 'date-ranges.js', 'campaign-chat.js', 'by-daily-board.js']);
   if (!frontendFiles.has(requestedPath) && !publicAssets) { response.writeHead(404); response.end('Not found'); return; }
   const filePath = normalize(join(root, requestedPath));
 

@@ -31,6 +31,10 @@ test('both accounts require a server session for dashboard data', async () => {
     assert.equal(ready, true, 'server did not start');
     const dataUrl = `${base}/api/campaign-creatives?campaign=test`;
     assert.equal((await fetch(dataUrl)).status, 401);
+    const reportPath = '/api/by-daily-reports?date=2026-12-03';
+    assert.equal((await fetch(base + reportPath)).status, 401);
+    const bkReportPath = '/api/bk-daily-reports?date=2026-12-03';
+    assert.equal((await fetch(base + bkReportPath)).status, 401);
     const post = (path, body, cookie) => fetch(`${base}${path}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}) },
@@ -43,6 +47,57 @@ test('both accounts require a server session for dashboard data', async () => {
       const cookie = login.headers.get('set-cookie')?.split(';')[0];
       assert.match(cookie, /^dashboard_session=[0-9a-f]{64}$/);
       assert.equal((await fetch(dataUrl, { headers: { Cookie: cookie } })).status, 200);
+      const reportRequest = (path = reportPath, method = 'GET', body) => fetch(base + path, {
+        method, headers: { Cookie: cookie, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      });
+      const mktSales = reportPath + '&business=MKT&campaign=Sales';
+      const perfSales = reportPath + '&business=PERF&campaign=Sales';
+      const perfOther = reportPath + '&business=PERF&campaign=Other';
+      const bkPerfSales = bkReportPath + '&business=PERF&campaign=Sales';
+      if (username === 'emnet') {
+        assert.equal((await reportRequest('/api/by-daily-reports?date=2026-02-30')).status, 400);
+        assert.equal((await reportRequest(reportPath, 'PUT', { content: '운영 메모' })).status, 200);
+        const post = { title: '캠페인 A', content: '광고비와 매출\n운영 변경사항' };
+        for (let i = 0; i < 4; i++) assert.equal((await reportRequest(reportPath, 'POST', post)).status, 201);
+        assert.equal((await reportRequest(reportPath, 'POST', post)).status, 409);
+        assert.equal((await reportRequest(mktSales, 'PUT', { content: 'Sales 운영 메모' })).status, 200);
+        assert.equal((await reportRequest(mktSales, 'POST', post)).status, 201);
+        assert.equal((await reportRequest(perfSales, 'POST', { ...post, title: 'PERF 전용' })).status, 201);
+        const emptyBk = await (await reportRequest(bkPerfSales)).json();
+        assert.deepEqual(emptyBk.posts, []);
+        assert.equal(emptyBk.notes, '');
+        assert.equal((await reportRequest(bkPerfSales, 'PUT', { content: 'BK 운영 메모' })).status, 200);
+        assert.equal((await reportRequest(bkPerfSales, 'POST', { ...post, title: 'BK 전용' })).status, 201);
+      } else {
+        const report = await (await reportRequest()).json();
+        assert.equal(report.notes, '운영 메모');
+        assert.equal(report.posts.length, 4);
+        const postPath = reportPath + '&id=' + report.posts[0].id;
+        const updated = await (await reportRequest(postPath, 'PUT', { title: '수정한 글', content: '<b>본문</b>' })).json();
+        assert.equal(updated.posts[0].content, '<b>본문</b>');
+        const deleted = await (await reportRequest(postPath, 'DELETE')).json();
+        assert.equal(deleted.posts.length, 3);
+        const otherDate = await (await reportRequest('/api/by-daily-reports?date=2026-12-04')).json();
+        assert.deepEqual(otherDate, { notes: '', posts: [], scope: { business: 'all', campaign: 'all' }, limit: 4 });
+        const mkt = await (await reportRequest(mktSales)).json();
+        const perf = await (await reportRequest(perfSales)).json();
+        const other = await (await reportRequest(perfOther)).json();
+        assert.deepEqual(mkt.scope, { business: 'MKT', campaign: 'Sales' });
+        assert.deepEqual(mkt.posts.map(post => post.title), ['캠페인 A']);
+        assert.deepEqual(perf.posts.map(post => post.title), ['PERF 전용']);
+        assert.equal(mkt.notes, 'Sales 운영 메모');
+        assert.equal(perf.notes, mkt.notes);
+        assert.equal(other.notes, '');
+        assert.deepEqual(other.posts, []);
+        assert.equal((await reportRequest(perfSales + '&id=' + mkt.posts[0].id, 'DELETE')).status, 404);
+        const bk = await (await reportRequest(bkPerfSales)).json();
+        assert.equal(bk.notes, 'BK 운영 메모');
+        assert.deepEqual(bk.posts.map(post => post.title), ['BK 전용']);
+        const bkPostPath = bkPerfSales + '&id=' + bk.posts[0].id;
+        assert.equal((await reportRequest(bkPostPath, 'PUT', { title: 'BK 수정', content: '수정한 내용' })).status, 200);
+        assert.equal((await reportRequest(bkPostPath, 'DELETE')).status, 200);
+        assert.deepEqual((await (await reportRequest(perfSales)).json()).posts, perf.posts);
+      }
       assert.equal((await post('/api/credentials', {}, cookie)).status, 405);
       assert.equal((await post('/api/logout', {}, cookie)).status, 200);
       assert.equal((await fetch(dataUrl, { headers: { Cookie: cookie } })).status, 401);

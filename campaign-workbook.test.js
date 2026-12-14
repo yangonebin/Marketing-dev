@@ -11,6 +11,18 @@ const by = row('2026-12-07', '네이버SA', 'MKT_WINTERKIDS', {
 });
 const bk = row('2026-12-07', '네이버GFA', 'PERF_WINTERKIDS', { cost: 200, impressions: 120, clicks: 30 });
 
+test('캠페인 선택 목록은 미디어믹스 시작일과 같은 범위의 첫 실적일을 제공한다', () => {
+  const plan = { campaign: by.campaign, business: by.business, kpi: by.kpi, mediaAdType: by.mediaAdType, operationStart: '12월 1일' };
+  const key = JSON.stringify([plan.campaign, plan.business, plan.kpi, plan.mediaAdType]);
+  const options = reportOptions({ plans: new Map([[key, plan]]), records: [
+    by, { ...by, date: '2026-12-03' }, { ...by, business: 'PERF', date: '2026-11-26' },
+  ] });
+  assert.deepEqual(options.filterRows, [
+    { ...plan, firstRecordedDate: '2026-12-03' },
+    { campaign: by.campaign, business: 'PERF', kpi: by.kpi, mediaAdType: by.mediaAdType, firstRecordedDate: '2026-11-26' },
+  ]);
+});
+
 test('성과 개요와 매체별 리포트가 두 탭 묶음을 합산하고 네이버 SA와 GFA를 분리한다', () => {
   const sources = { BY: [by, { ...by, date: '2026-12-06' }], BK: [bk] };
   const overview = reportOverview(sources, periods);
@@ -101,10 +113,16 @@ test('04 매체 데이터가 기간과 필터 안의 실적만 합산하고 같�
   assert.equal(both.rows.length, 1);
   assert.equal(both.rows[0].cost, 300);
   assert.equal(both.rows[0].roas, 50);
+  assert.deepEqual(both.goalKpiRows.map(row => [row.business, row.cost, row.gaRevenue]), [['MKT', 100, 50], ['PERF', 200, 100]]);
   assert.deepEqual(both.dailyMedia.map(row => row.metricDate), [main.date, main.date]);
   assert.deepEqual(both.mediaHistory, [main]);
   assert.equal(reportMediaTable(report, { ...filters, business: 'PERF' }).weeklyTotal.cost, 200);
   assert.deepEqual(reportMediaTable(report, { ...filters, mediaAdTypes: [] }).rows, []);
+  const cumulative = reportMediaTable(report, { ...filters, business: 'MKT', cumulative: true });
+  assert.equal(cumulative.startDate, outsidePeriod.date);
+  assert.equal(cumulative.businessProgress[0].actual.cost, 500);
+  assert.equal(cumulative.rows[0].cost, 500);
+  assert.equal(cumulative.dailyMedia.length, 2);
 });
 
 test('캠페인 소재의 기간과 GA 전환을 계산하고 유튜브 영상과 메타 소재만 포함한다', () => {

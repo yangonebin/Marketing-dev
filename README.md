@@ -35,6 +35,12 @@ npm run dev
 
 Marketing Dev Launcher처럼 실행 시 `-p` 또는 `--port`로 미리보기 포트를 전달하는 경우에도 해당 포트를 사용합니다.
 
+### 블랙야크 봇 지표 조회
+
+“어제 전체 매체 광고비”는 합계를, “어제 매체별 광고비, 클릭, 구매, 매출, ROAS”는 합계와 매체별 표를 표시합니다. 매체 목록은 대시보드 통합용 raw 구글 시트의 유효한 매체 탭에서 읽으므로 새 탭도 캐시가 갱신되면 조회할 수 있습니다. 날짜는 한국시간 기준이며 광고비는 수수료 포함 소진금액, 클릭은 링크 클릭, 구매와 매출은 매체 구매전환과 구매전환매출액을 사용합니다. GA 구매나 GA 매출을 지정하면 GA 전환과 매출액 열을 사용합니다. ROAS는 해당 매출 합계 ÷ 광고비 합계 × 100입니다. 단일 기간 조회와 기존 두 기간 캠페인 비교 모두 대시보드와 같은 시트 캐시를 재사용합니다.
+
+기본 질문은 서버에서 해석하므로 OpenAI API 호출이 발생하지 않습니다. Sheets API 읽기 자체에는 추가 요금이 없으며 사용량 한도가 적용됩니다. 다른 표현을 GPT로 해석하려면 Launcher가 실행하는 서버 환경에 `OPENAI_API_KEY`를 설정하고 미리보기를 재시작합니다. 기본 모델은 `gpt-6-luna`이며 Responses API의 구조화 출력을 지원하는 모델로 바꾸려면 `OPENAI_REPORT_MODEL`을 설정합니다. GPT는 질문과 허용된 매체 목록으로 조회 조건만 해석하고, 실적 데이터 조회와 집계는 서버에서 처리합니다. Responses API 사용량은 ChatGPT 구독과 별도로 과금됩니다. [Google Sheets API 사용량 한도](https://developers.google.com/workspace/sheets/api/limits) · [OpenAI API 요금 안내](https://developers.openai.com/api/docs/pricing)
+
 지표 계산 테스트는 아래 명령으로 실행합니다.
 
 ```powershell

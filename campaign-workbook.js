@@ -115,7 +115,7 @@ async function readReportSpreadsheet(spreadsheetId, getToken) {
   });
   if (!mediaTabs.some(sheet => sheet.tab.endsWith('_BY')) || !mediaTabs.some(sheet => sheet.tab.endsWith('_BK'))) throw new Error(`05 원본에서 매체 성과 탭을 찾을 수 없습니다.`);
 
-  const records = { BY: [], BK: [], skippedTabs };
+  const records = { BY: [], BK: [], skippedTabs, mediaTabs: mediaTabs.map(({ tab }) => tab.slice(0, -3)) };
   for (let offset = 0; offset < mediaTabs.length; offset += 3) {
     const sheets = mediaTabs.slice(offset, offset + 3);
     const values = await batch(sheets.map(sheet => sheet.range));
@@ -268,14 +268,50 @@ const reportMediaNames = new Map([
   ['신제품검색', '네이버 SA'], ['네이버GFA', '네이버 GFA'],
   ['구글SA', '구글'], ['구글PMAX', '구글'], ['디맨드젠', '구글'], ['유튜브', '구글'],
 ]);
+const reportMediaName = tab => reportMediaNames.get(tab) ?? tab;
+
+export function reportMediaCatalog(sources) {
+  const tabs = sources.mediaTabs ?? [...new Set([...sources.BY, ...sources.BK].map(row => row.tab))];
+  return [...new Set([...tabs.map(reportMediaName), ...tabs])];
+}
 
 function recordsInPeriod(sources, { business, startDate, endDate }) {
   return [...sources.BY, ...sources.BK].flatMap(row => {
     if (row.date < startDate || row.date > endDate) return [];
     const unit = row.campaignName.toUpperCase().includes('MKT') ? 'MKT' : 'PERF';
     if (business !== 'all' && business !== unit) return [];
-    return [{ ...row, business: unit, media: reportMediaNames.get(row.tab) ?? row.tab }];
+    return [{ ...row, business: unit, media: reportMediaName(row.tab) }];
   });
+}
+
+export function reportMediaSnapshot(sources, scope) {
+  const rows = recordsInPeriod(sources, { business: 'all', startDate: scope.start, endDate: scope.end })
+    .filter(row => scope.media === 'all' || row.media === scope.media || row.tab === scope.media);
+  const valuesFor = totals => {
+    const values = rates(totals);
+    if (scope.basis === 'ga') {
+      values.purchases = values.gaPurchases;
+      values.revenue = values.gaRevenue;
+      values.roas = values.gaRoas;
+    }
+    return scope.metrics.map(metric => ({ metric, value: values[metric] }));
+  };
+  const skippedTabs = (sources.skippedTabs ?? []).filter(tab => {
+    const name = tab.replace(/_(?:BY|BK)$/, '');
+    return scope.media === 'all' || reportMediaName(name) === scope.media || name === scope.media;
+  });
+  return {
+    scope,
+    source: '대시보드 통합용 raw · Google Sheets',
+    empty: rows.length === 0,
+    results: valuesFor(sum(rows)),
+    ...(scope.breakdown && {
+      mediaRows: [...group(rows, ['media']).values()]
+        .sort((a, b) => a.media.localeCompare(b.media, 'ko'))
+        .map(row => ({ media: row.media, results: valuesFor(row) })),
+    }),
+    skippedTabs,
+  };
 }
 
 function gaWithMediaRates(row) {
@@ -358,7 +394,11 @@ export function reportOptions({ plans, records }) {
   const filterRows = new Map(plans);
   for (const row of records) {
     const id = keyOf(row);
-    if (!filterRows.has(id)) filterRows.set(id, Object.fromEntries(dimensions.map(key => [key, row[key]])));
+    const prior = filterRows.get(id);
+    if (!prior?.firstRecordedDate || (row.date && row.date < prior.firstRecordedDate)) {
+      const scope = prior ?? Object.fromEntries(dimensions.map(key => [key, row[key]]));
+      filterRows.set(id, { ...scope, firstRecordedDate: row.date });
+    }
   }
   const rows = [...filterRows.values()];
   return { filterRows: rows, campaigns: [...new Set(rows.map(row => row.campaign))], mediaAdTypes: [...new Set(rows.map(row => row.mediaAdType))] };
@@ -432,19 +472,44 @@ function orderMediaRows(rows) {
 }
 
 export function reportMediaTable({ plans, records }, {
-  campaign, business = 'all', mediaAdTypes = null, startDate = '', endDate, mediaHistory, useGaConversions = false, combineBusinesses = false,
+  campaign, business = 'all', mediaAdTypes = null, startDate = '', endDate, mediaHistory, useGaConversions = false, combineBusinesses = false, cumulative = false,
 }) {
   const selectedMedia = mediaAdTypes && new Set(mediaAdTypes);
   const selectedCampaignMedia = row => (campaign === 'all' || row.campaign === campaign)
     && (!selectedMedia || selectedMedia.has(row.mediaAdType));
   const selected = row => selectedCampaignMedia(row) && (business === 'all' || row.business === business);
-  const inPeriod = row => row.date >= startDate && row.date <= endDate;
+  const selectedPlans = [...plans.values()].filter(selected);
+  const isoOperation = text => {
+    const day = operationDay(text);
+    return day ? `${endDate.slice(0, 4)}-${day}` : null;
+  };
+  const periodStart = cumulative
+    ? selectedPlans.map(row => isoOperation(row.operationStart)).filter(Boolean).sort()[0] ?? ''
+    : startDate;
+  const inPeriod = row => row.date >= periodStart && row.date <= endDate;
   const actual = records.filter(row => selected(row) && inPeriod(row)).map(row => ({
     ...row,
     purchases: useGaConversions ? row.gaPurchases : row.purchases,
     revenue: useGaConversions ? row.gaRevenue : row.revenue,
     metricDate: row.date, weekStart: monday(row.date),
   }));
+  const businessProgress = [...new Set([...actual, ...selectedPlans].map(row => row.business))]
+    .sort((a, b) => (businessOrder[a] ?? 2) - (businessOrder[b] ?? 2))
+    .map(unit => {
+      const businessPlans = selectedPlans.filter(row => row.business === unit);
+      const targets = sum(businessPlans.map(row => row.target));
+      const businessRows = actual.filter(row => row.business === unit);
+      const totals = sum(businessRows);
+      const overallStart = businessPlans.map(row => isoOperation(row.operationStart)).filter(Boolean).sort()[0] ?? null;
+      const overallEnd = businessPlans.map(row => isoOperation(row.operationEnd)).filter(Boolean).sort().at(-1) ?? null;
+      const firstLiveDate = businessRows.filter(row => row.impressions > 0).map(row => row.date).sort()[0] ?? null;
+      const days = (start, end) => Math.max(0, (Date.parse(end) - Date.parse(start)) / 86400000 + 1);
+      const dateProgress = overallStart && overallEnd && firstLiveDate
+        ? ratio(days(firstLiveDate > overallStart ? firstLiveDate : overallStart, endDate < overallEnd ? endDate : overallEnd), days(overallStart, overallEnd), 100)
+        : null;
+      return { business: unit, actual: totals, target: targets, overallStart, overallEnd, firstLiveDate, dateProgress,
+        rates: Object.fromEntries(metricKeys.map(key => [key, ratio(totals[key], targets[key], 100)])) };
+    });
   const actualByPlan = group(actual.map(row => ({
     ...row,
     platform: normalize(row.campaign) === 'WINTERKIDS'
@@ -460,39 +525,29 @@ export function reportMediaTable({ plans, records }, {
     });
   });
   const represented = new Set(rows.map(row => keyOf(row)));
-  for (const plan of plans.values()) {
-    if (!selected(plan) || represented.has(keyOf(plan))) continue;
+  for (const plan of selectedPlans) {
+    if (represented.has(keyOf(plan))) continue;
     const [platform, ...media] = plan.mediaAdType.split(' - ');
     rows.push(rates({ ...emptyMetrics, ...plan, platform, media: media.join(' - '), target: rates(plan.target) }));
   }
   const sortedRows = orderMediaRows(rows);
-  const businessProgress = [...new Set(sortedRows.map(row => row.business))].map(business => {
-    const businessPlans = [...plans.values()].filter(row => selected(row) && row.business === business);
-    const targets = sum(businessPlans.map(row => row.target));
-    const businessRows = actual.filter(row => row.business === business);
-    const totals = sum(businessRows);
-    const isoOperation = text => {
-      const day = operationDay(text);
-      return day ? `${endDate.slice(0, 4)}-${day}` : null;
-    };
-    const overallStart = businessPlans.map(row => isoOperation(row.operationStart)).filter(Boolean).sort()[0] ?? null;
-    const overallEnd = businessPlans.map(row => isoOperation(row.operationEnd)).filter(Boolean).sort().at(-1) ?? null;
-    const firstLiveDate = businessRows.filter(row => row.impressions > 0).map(row => row.date).sort()[0] ?? null;
-    const days = (start, end) => Math.max(0, (Date.parse(end) - Date.parse(start)) / 86400000 + 1);
-    const dateProgress = overallStart && overallEnd && firstLiveDate
-      ? ratio(days(firstLiveDate > overallStart ? firstLiveDate : overallStart, endDate < overallEnd ? endDate : overallEnd), days(overallStart, overallEnd), 100)
-      : null;
-    return { business, actual: totals, target: targets, overallStart, overallEnd, firstLiveDate, dateProgress,
-      rates: Object.fromEntries(metricKeys.map(key => [key, ratio(totals[key], targets[key], 100)])) };
+  const tableRows = combineBusinesses ? orderMediaRows(combinedMediaRows(rows, selectedPlans)) : sortedRows;
+  const goalKeys = ['business', 'kpi'];
+  const goalActual = group(actual, goalKeys);
+  const goalTargets = group(selectedPlans.map(plan => ({ ...plan.target, business: plan.business, kpi: plan.kpi })), goalKeys);
+  const goalKpiRows = [...new Set([...goalActual.keys(), ...goalTargets.keys()])].map(key => {
+    const actual = goalActual.get(key);
+    const target = goalTargets.get(key);
+    const { business, kpi } = actual ?? target;
+    return { ...emptyMetrics, ...actual, business, kpi, target: target ?? emptyMetrics };
   });
-  const tableRows = combineBusinesses ? orderMediaRows(combinedMediaRows(rows, [...plans.values()].filter(selected))) : sortedRows;
   const grouped = keys => [...group(actual, keys).values()].map(rates);
   const dailyMedia = grouped(['metricDate', 'business']);
-  const firstDate = startDate || ([...businessProgress.map(row => row.overallStart), ...dailyMedia.map(row => row.metricDate)]
+  const firstDate = (periodStart <= endDate && periodStart) || ([...businessProgress.map(row => row.overallStart), ...dailyMedia.map(row => row.metricDate)]
     .filter(date => date && date <= endDate).sort()[0] ?? null);
   const historyMedia = new Set(rows.map(row => keyOf(row, ['campaign', 'mediaAdType'])));
   return {
-    startDate: firstDate, endDate, rows: tableRows, businessProgress,
+    startDate: firstDate, endDate, rows: tableRows, businessProgress, goalKpiRows,
     mediaHistory: mediaHistory.filter(row => selectedCampaignMedia(row) && (!combineBusinesses
       || (inPeriod(row) && historyMedia.has(keyOf(row, ['campaign', 'mediaAdType']))))),
     weeklyTotal: rates(sum(actual)), weeklyMedia: grouped(['weekStart', 'business']),
