@@ -1,6 +1,6 @@
 import { getMetricPeriodChange } from './metrics.js';
 import { getAvailableBusinesses, getAvailableMedia } from './campaign-filters.js';
-import { getComparisonDateRange } from './date-ranges.js';
+import { getCalendarMonth, getCalendarProgress, getComparisonDateRange, getOperationDate, getSelectedCampaignPeriod } from './date-ranges.js';
 
 const datasets = {
   30: [
@@ -35,6 +35,55 @@ let gaReportRequestId = 0;
 let selectedGaTrendMetrics = ['sessions', 'revenue'];
 let creativeLabelHistory = [];
 let currentCampaignCreatives = [];
+const reportLoading = document.querySelector('#dashboard-loading');
+const reportProgress = document.querySelector('#dashboard-loading-progress');
+const reportProgressValue = document.querySelector('#dashboard-loading-percent');
+const reportLoads = new Map();
+
+function updateReportLoading() {
+  const loads = reportLoads.get(window.location.hash);
+  reportLoading.hidden = !loads?.size;
+  if (!loads?.size) return;
+  let completed = 0;
+  let total = 0;
+  for (const stage of loads.values()) {
+    completed += stage.completed;
+    total += stage.total;
+  }
+  const percent = Math.floor(completed / total * 100);
+  reportProgress.hidden = total < 2;
+  reportProgressValue.hidden = total < 2;
+  reportProgress.value = percent;
+  reportProgressValue.textContent = `${percent}%`;
+}
+
+function beginReportLoad(operation, total = 1) {
+  const route = window.location.hash;
+  const loads = reportLoads.get(route) ?? new Map();
+  const stage = { completed: 0, total };
+  loads.set(operation, stage);
+  reportLoads.set(route, loads);
+  updateReportLoading();
+  const finish = () => {
+    if (loads.get(operation) !== stage || stage.completed === total) return;
+    stage.completed = total;
+    if ([...loads.values()].every(item => item.completed === item.total)) reportLoads.delete(route);
+    updateReportLoading();
+  };
+  finish.track = promise => promise.finally(() => {
+    if (loads.get(operation) !== stage || stage.completed >= total - 1) return;
+    stage.completed += 1;
+    updateReportLoading();
+  });
+  return finish;
+}
+
+async function fetchReportData(path, fallbackError) {
+  const response = await fetch(path, { headers: { Accept: 'application/json' } });
+  const data = await readJsonResponse(response);
+  if (!response.ok) throw new Error(data.error || fallbackError);
+  return data;
+}
 
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 const readJsonResponse = async response => {
@@ -98,7 +147,7 @@ const renderCampaignYoyChange = (key, currentValue, baseline) => {
 };
 function renderCampaignPeriodChange(key, current, previous, dates) {
   const change = getMetricPeriodChange(key, current, previous);
-  const title = dates.start + ' ~ ' + dates.end;
+  const title = `비교 기간 ${dates.start} ~ ${dates.end}`;
   if (!change) return `<small class="actual-data campaign-period-change" title="${title}">비교 기간 대비 –</small>`;
   const rounded = Math.round(Math.abs(change.value) * 10) / 10;
   const sign = rounded === 0 ? '' : change.value > 0 ? '+' : '−';
@@ -107,6 +156,15 @@ function renderCampaignPeriodChange(key, current, previous, dates) {
   const tone = rounded === 0 ? 'actual-data' : favorable ? 'positive' : 'negative';
   return `<small class="${tone} campaign-period-change" title="${title}"><b>${sign}${number.format(rounded)}${change.unit}</b> 비교 기간 대비</small>`;
 }
+
+function loadReportComparison(load, params, dates) {
+  if (!dates) return Promise.resolve(null);
+  const baseline = new URLSearchParams(params);
+  baseline.set('start', dates.start);
+  baseline.set('end', dates.end);
+  return load(baseline).catch(() => null);
+}
+
 const trendColors = ['#48d9ff', '#ff8ca2', '#a99eff'];
 const campaignTrendMetrics = ['cost', 'revenue'];
 const testTrendMetrics = ['cost', 'revenue'];
@@ -123,12 +181,16 @@ let campaignMixRequestId = 0;
 let weeklyGaViewMode = 'combined';
 let latestWeeklyGaRows = [];
 let weeklyMediaUnit = 'all';
+let mediaReportPeriodMode = null;
+let appliedMediaPeriod;
+let appliedCampaignComparison;
 let latestWeeklyMediaRows = [];
 let latestWeeklyMediaTotal = {};
 let latestWeeklyMediaBusinessProgress = [];
 let latestMediaDetailRows = [];
 let latestMediaDailyRows = [];
 let latestMediaCreativeRows = [];
+const dailyBusinessReports = new Map();
 let latestMediaHistoryRows = [];
 let dialogCreativeRows = [];
 let dialogCreativeHighlights = [];
@@ -164,28 +226,12 @@ async function render() {
   const overview = document.querySelector('#overview');
   overview.innerHTML = '<p class="empty-state">실제 성과 데이터를 불러오는 중…</p>';
   const query = (start, end) => new URLSearchParams({ business: activeOverviewBusiness, start, end });
+  const finishLoading = beginReportLoad('overview', 2);
   try {
-    const [currentResponse, comparisonResponse] = await Promise.all([
-      fetch(`/api/overview-metrics?${query(startDate.value, endDate.value)}`, { headers: { Accept: 'application/json' } }),
-      fetch(`/api/overview-metrics?${query(comparisonStartDate.value, comparisonEndDate.value)}`, { headers: { Accept: 'application/json' } }),
-    ]);
-    const [currentData, comparisonData] = await Promise.all([currentResponse.json(), comparisonResponse.json()]);
-    if (!currentResponse.ok) throw new Error(currentData.error || '현재 기간 데이터를 불러오지 못했습니다.');
-    if (!comparisonResponse.ok) throw new Error(comparisonData.error || '비교 기간 데이터를 불러오지 못했습니다.');
+    const currentData = await finishLoading.track(fetchReportData(`/api/overview-metrics?${query(startDate.value, endDate.value)}`, '현재 기간 데이터를 불러오지 못했습니다.'));
     if (requestId !== overviewMetricRequestId) return;
     const values = currentData.metrics;
-    const comparisonValues = comparisonData.metrics;
-  const definitions = campaignKpiDefinitions;
-  const format = formatTrendValue;
-  const comparisonGap = key => {
-    const current = Number(values[key]) || 0;
-    const comparison = Number(comparisonValues[key]) || 0;
-    if (values[key] == null || !comparison) return '<small class="actual-data"><b>–</b> 비교 기간 대비</small>';
-    const gap = (current - comparison) / comparison * 100;
-    const positive = gap >= 0;
-    return `<small class="${positive ? 'positive' : 'negative'}"><b>${positive ? '▲' : '▼'} ${Math.abs(gap).toFixed(1)}%</b> 비교 기간 대비</small>`;
-  };
-    overview.innerHTML = definitions.map(definition => `<article class="campaign-kpi ${definition.label === 'ROAS' ? 'accent' : ''}"><span>${definition.label}</span><strong>${format(definition.key, values[definition.key])}</strong><div class="kpi-progress">${comparisonGap(definition.key)}</div></article>`).join('');
+    overview.innerHTML = campaignKpiDefinitions.map(({ key, label }) => `<article class="campaign-kpi ${label === 'ROAS' ? 'accent' : ''}"><span>${label}</span><strong>${formatTrendValue(key, values[key])}</strong></article>`).join('');
     renderMediaOverview(currentData.channels, values.cost);
     renderDailyTrend(currentData.trend);
   } catch (error) {
@@ -193,6 +239,8 @@ async function render() {
     overview.innerHTML = `<p class="empty-state">${escapeHtml(error.message)}</p>`;
     document.querySelector('#media-overview').innerHTML = '<p class="empty-state">실제 데이터를 불러오지 못했습니다.</p>';
     document.querySelector('#daily-trend').innerHTML = '<p class="empty-state">실제 데이터를 불러오지 못했습니다.</p>';
+  } finally {
+    finishLoading();
   }
 }
 
@@ -293,24 +341,16 @@ async function loadCampaignMediaMetrics() {
   const business = document.querySelector('#campaign-business').value;
   const requestId = ++campaignMetricRequestId;
   const definitions = reportKpiDefinitions();
-  const compare = !isTestReport() && activeCampaignTab() === 'summary';
-  const compareDates = { start: campaignCompareStart.value, end: campaignCompareEnd.value };
+  const compareDates = !isTestReport() && appliedCampaignComparison;
   const mediaKeys = definitions.map(({ key }) => key);
   mediaKeys.forEach(key => document.querySelector(`[data-kpi-key="${key}"]`)?.classList.add('loading'));
+  const finishLoading = beginReportLoad('campaign-metrics', compareDates ? 3 : 2);
   try {
     const params = new URLSearchParams({ campaign, business, brand: campaignBrand(), media: [...selectedCampaignMedia].join(','), start: startDate.value, end: endDate.value });
     const endpoint = isTestReport() ? '/api/test-report-metrics' : '/api/campaign-media-metrics';
-    const load = async query => {
-      const response = await fetch(`${endpoint}?${query}`, { headers: { Accept: 'application/json' } });
-      const result = await readJsonResponse(response);
-      if (!response.ok) throw new Error(result.error || '매체 데이터를 불러오지 못했습니다.');
-      return result;
-    };
-    const baseline = new URLSearchParams(params);
-    baseline.set('start', compareDates.start);
-    baseline.set('end', compareDates.end);
+    const load = query => finishLoading.track(fetchReportData(`${endpoint}?${query}`, '매체 데이터를 불러오지 못했습니다.'));
     const [result, comparison] = await Promise.all([
-      load(params), compare && validDateRange(compareDates.start, compareDates.end) ? load(baseline).catch(() => null) : null,
+      load(params), loadReportComparison(load, params, compareDates),
     ]);
     if (requestId !== campaignMetricRequestId) return;
     renderCampaignSourceStatus(result.skippedTabs);
@@ -333,7 +373,7 @@ async function loadCampaignMediaMetrics() {
       card.querySelector('strong').textContent = formatTrendValue(key, result.metrics[key]);
       card.querySelector('.kpi-progress').innerHTML = isTestReport()
         ? testKpiComparison(key, result.metrics[key], kpiTarget[key])
-        : (compare ? renderCampaignPeriodChange(key, result.metrics[key], comparison?.metrics?.[key], compareDates) : '')
+        : (compareDates ? renderCampaignPeriodChange(key, result.metrics[key], comparison?.metrics?.[key], compareDates) : '')
           + renderCampaignYoyChange(key, result.metrics[key], result.yoy?.metrics?.[key]);
     });
     renderCampaignTrend(result.trend);
@@ -350,6 +390,8 @@ async function loadCampaignMediaMetrics() {
       card.querySelector('.kpi-progress').innerHTML = `<small class="actual-data">${escapeHtml(error.message)}</small>`;
     });
     document.querySelector('#campaign-table-body').innerHTML = `<tr><td colspan="12" class="empty-state">${escapeHtml(error.message)}</td></tr>`;
+  } finally {
+    finishLoading();
   }
 }
 
@@ -384,13 +426,13 @@ const mediaColumns = [
   ['cpm', 'CPM'], ['cpc', 'CPC'], ['cpv', 'CPV'], ['ctr', 'CTR', 2], ['vtr', 'VTR', 2],
 ];
 const purchaseColumns = [
-  ['purchases', '구매수'], ['revenue', '총수익'], ['cpo', 'CPO'], ['cvr', 'CVR', 2], ['roas', 'ROAS', 0],
+  ['purchases', '구매'], ['revenue', '매출'], ['cpo', 'CPO'], ['cvr', 'CVR', 2], ['roas', 'ROAS', 0],
 ];
 const testPurchaseColumns = purchaseColumns.filter(([key]) => key !== 'cpo');
 const gaConversionColumns = [
-  ['gaPurchases', '구매수'], ['gaRevenue', '총수익'], ['gaRoas', 'ROAS', 0],
+  ['gaPurchases', '구매'], ['gaRevenue', '매출'], ['gaRoas', 'ROAS', 0],
 ];
-const mediaTotals = { cost: 0, impressions: 0, clicks: 0, views: 0, purchases: 0, revenue: 0, gaPurchases: 0, gaRevenue: 0 };
+const mediaTotals = { cost: 0, impressions: 0, clicks: 0, views: 0, purchases: 0, revenue: 0, sessions: 0, gaPurchases: 0, gaRevenue: 0 };
 
 function addMediaTotals(total, row) {
   for (const key of Object.keys(mediaTotals)) {
@@ -401,6 +443,7 @@ function addMediaTotals(total, row) {
 }
 
 const blankMediaTotals = Object.fromEntries(Object.keys(mediaTotals).map(key => [key, null]));
+const withGaPurchases = row => ({ ...row, purchases: row.gaPurchases, revenue: row.gaRevenue });
 function campaignTargetFromFilters(campaign, business) {
   const targets = campaignFilterRows.filter(row => row.target
     && (campaign === 'all' || row.campaign === campaign)
@@ -433,32 +476,95 @@ const formatMediaValue = (value, digits) => value == null ? '–' : digits === u
   ? number.format(Math.round(value ?? 0))
   : `${Number(value ?? 0).toFixed(digits)}%`;
 
-function gaConversionCells(row, roasGap = '') {
-  if (!isTestReport()) return '';
-  const metrics = withMediaRates(row);
-  return gaConversionColumns.map(([key, , digits]) =>
-    `<td class="ga-conversion-cell">${key === 'gaRoas' && roasGap
-      ? `<div class="media-value-with-gap"><strong>${formatMediaValue(metrics[key], digits)}</strong>${roasGap}</div>`
-      : formatMediaValue(metrics[key], digits)}</td>`).join('');
+function mediaMetricCells(columns, row) {
+  return columns.map(([key, , digits]) => `<td${gaCellClass(key)}>${formatMediaValue(row[key], digits)}</td>`).join('');
+}
+
+function prependDailyTotal(body, cells) {
+  body.insertAdjacentHTML('afterbegin', `<tr class="daily-period-total"><th scope="row">TOTAL</th>${cells}</tr>`);
 }
 
 async function loadCampaignMediaTable() {
+  const { tables, singleBusiness, daily } = updateDailyPerformanceLayout();
   const tableBody = document.querySelector('#campaign-media-detail-body');
   const campaign = document.querySelector('#campaign-select').value;
   const requestId = ++campaignMediaTableRequestId;
   const testMode = isTestReport();
-  const columnCount = testMode ? 21 : 18;
-  tableBody.innerHTML = `<tr><td colspan="${columnCount}" class="empty-state">매체 데이터를 불러오는 중…</td></tr>`;
+  const periodMode = testMode ? null : mediaReportPeriodMode;
+  const splitConversions = isPrimaryReport();
+  const business = testMode ? 'all' : document.querySelector('#campaign-business').value;
+  const columnCount = testMode || splitConversions ? 21 : 18;
+  const periodDescription = document.querySelector('#campaign-media-period-description');
+  const goalKpi = document.querySelector('#goal-kpi-grid');
+  const loadingRow = columns => `<tr><td colspan="${columns}" class="empty-state">로딩 중…</td></tr>`;
+  const loadingBlock = '<p class="empty-state">로딩 중…</p>';
+  periodDescription.textContent = '매체별 성과 로딩 중…';
+  tableBody.innerHTML = loadingRow(columnCount);
+  dailyBusinessReports.clear();
+  for (const { unit, body, range, columnCount } of tables) {
+    body.innerHTML = loadingRow(columnCount);
+    range.textContent = `${unit} 로딩 중…`;
+  }
+  if (tables.length) renderDailyPeriodControls([], undefined, periodMode);
+  document.querySelector('#business-progress-cards').innerHTML = loadingBlock;
+  document.querySelector('#campaign-media-weekly-body').innerHTML = loadingRow(testMode ? 17 : splitConversions ? 18 : 8);
+  document.querySelector('#campaign-media-daily-body').innerHTML = loadingRow(testMode ? 17 : splitConversions ? 18 : 15);
+  document.querySelector('#campaign-media-daily-chart').innerHTML = loadingBlock;
+  goalKpi.dataset.split = String(!testMode && business === 'all');
+  goalKpi.innerHTML = loadingBlock;
+  const requestGroups = 1 + (singleBusiness ? 0 : tables.length);
+  const finishLoading = beginReportLoad('campaign-media', requestGroups + 1);
   try {
     const params = testMode ? new URLSearchParams({ campaign }) : campaignFilterParams({ includePeriod: true });
+    if (!testMode) {
+      const range = periodMode === 'month' ? getCalendarMonth(appliedMediaPeriod?.start) : appliedMediaPeriod;
+      if (range) {
+        params.set('start', range.start);
+        params.set('end', range.end);
+      }
+      if (periodMode === 'campaign') params.set('cumulative', '1');
+    }
+    if (splitConversions) params.set('splitConversions', '1');
     const endpoint = testMode ? '/api/test-report-media-table' : '/api/campaign-media-table';
-    const response = await fetch(`${endpoint}?${params}`, { headers: { Accept: 'application/json' } });
-    const result = await readJsonResponse(response);
-    if (!response.ok) throw new Error(result.error || '매체 데이터를 불러오지 못했습니다.');
+    const load = query => finishLoading.track(fetchReportData(`${endpoint}?${query}`, '매체 데이터를 불러오지 못했습니다.'));
+    const unitRequests = singleBusiness ? [] : tables.map(({ unit }) => {
+      const unitParams = new URLSearchParams(params);
+      unitParams.set('business', unit);
+      return load(unitParams).catch(error => ({ error: error.message }));
+    });
+    const [result, ...unitResults] = await Promise.all([load(params), ...unitRequests]);
     if (requestId !== campaignMediaTableRequestId) return;
     renderCampaignSourceStatus(result.skippedTabs);
-    renderBusinessProgress(result.businessProgress ?? [], result.rows);
-    renderGoalKpiGaps(result.rows);
+    const goalRows = splitConversions ? result.rows.map(withGaPurchases) : result.rows;
+    const kpiRows = !testMode && business === 'all' ? result.goalKpiRows ?? [] : result.rows;
+    const dailyReports = singleBusiness ? [result] : unitResults;
+    if (tables.length) renderDailyPeriodControls(tables.map(({ unit }, index) =>
+      dailyReports[index].businessProgress?.find(row => row.business === unit)), result.endDate, periodMode);
+    tables.forEach((table, index) => {
+      const { unit, body, range, columnCount } = table;
+      const report = dailyReports[index];
+      const dates = report.startDate && report.endDate ? ` · ${report.startDate} ~ ${report.endDate}` : '';
+      range.textContent = `${unit}${dates}`;
+      if (report.error || !report.rows?.length) {
+        const message = report.error || `선택한 기간과 조건의 ${unit} 미디어믹스 데이터가 없습니다.`;
+        body.innerHTML = `<tr><td colspan="${columnCount}" class="empty-state">${escapeHtml(message)}</td></tr>`;
+      } else {
+        dailyBusinessReports.set(unit, report);
+        renderDailyPerformance(report, table);
+      }
+    });
+    if (!daily) renderBusinessProgress(result.businessProgress, goalRows, result.endDate, business, splitConversions, periodMode);
+    if (testMode) {
+      periodDescription.textContent = '매체별 운영 시작일부터 전일까지 누적 · 한국시간 기준';
+    } else {
+      const label = periodMode === 'campaign' ? '캠페인 누적' : periodMode === 'month' ? '조회 시작 월'
+        : appliedMediaPeriod?.preset === 'campaign' ? '선택 캠페인' : '선택 기간';
+      const range = result.startDate ? `${result.startDate} ~ ${result.endDate}` : `${result.endDate}까지`;
+      periodDescription.textContent = `${label} · ${range} · 한국시간 기준`;
+      document.querySelector('#campaign-weekly-period').textContent = label;
+      document.querySelector('#campaign-daily-description').textContent = `${label}의 일자별 성과`;
+    }
+    if (!daily) renderGoalKpiGaps(splitConversions ? kpiRows.map(withGaPurchases) : kpiRows, business);
     latestWeeklyMediaRows = result.weeklyMedia ?? [];
     latestWeeklyMediaTotal = result.weeklyTotal ?? {};
     latestWeeklyMediaBusinessProgress = result.businessProgress ?? [];
@@ -466,15 +572,14 @@ async function loadCampaignMediaTable() {
     latestMediaDailyRows = result.mediaDaily ?? [];
     latestMediaCreativeRows = result.mediaCreative ?? [];
     latestMediaHistoryRows = result.mediaHistory ?? [];
-    renderWeeklyMediaTable();
+    if (!daily) renderWeeklyMediaTable();
     renderDailyMediaPerformance(result.dailyMedia ?? [], result.startDate);
+    if (singleBusiness) return;
     if (!result.rows.length) {
       tableBody.innerHTML = `<tr><td colspan="${columnCount}" class="empty-state">선택한 캠페인의 미디어믹스 데이터가 없습니다.</td></tr>`;
       return;
     }
-    const escapeHtml = value => String(value).replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
     const integer = value => formatMediaValue(value);
-    const percent = (value, digits = 2) => formatMediaValue(value, digits);
     const operationDate = value => {
       const match = String(value ?? '').match(/(\d{1,2})월\s*(\d{1,2})일/);
       return match ? `${Number(match[1])}/${Number(match[2])}` : String(value || '-');
@@ -498,27 +603,39 @@ async function loadCampaignMediaTable() {
         : `${sign}${integer(Math.abs(gap))}`;
       return `<small class="media-inline-gap ${state}">${formatted}</small>`;
     };
-    const metricCell = (value, gap = '') => `<td><div class="media-value-with-gap"><strong>${value}</strong>${gap}</div></td>`;
+    const metricCells = row => {
+      const gap = (builder, key, targetKey = key) => row.impressions === 0 ? '' : builder(targetKey, row[key], row.target[targetKey]);
+      const metricCell = ([key, , digits], targetGap) =>
+        `<td${gaCellClass(key)}><div class="media-value-with-gap"><strong>${formatMediaValue(row[key], digits)}</strong>${targetGap}</div></td>`;
+      const actual = mediaColumns.map((column, index) => {
+        const key = column[0];
+        const targetGap = key === 'views' ? '' : gap(index < 4 ? achievementGap : differenceGap, key);
+        return metricCell(column, targetGap);
+      }).join('');
+      const purchases = testMode ? testPurchaseColumns : purchaseColumns;
+      const mediaCells = purchases.map(column => {
+        const key = column[0];
+        const compare = ['purchases', 'revenue'].includes(key) ? achievementGap : differenceGap;
+        return metricCell(column, splitConversions ? '' : gap(compare, key));
+      }).join('');
+      const gaGaps = { gaRoas: gap(differenceGap, 'gaRoas', 'roas'),
+        gaPurchases: splitConversions ? gap(achievementGap, 'gaPurchases', 'purchases') : '',
+        gaRevenue: splitConversions ? gap(achievementGap, 'gaRevenue', 'revenue') : '' };
+      const gaCells = testMode || splitConversions ? gaConversionColumns.map(column => metricCell(column, gaGaps[column[0]])).join('') : '';
+      return actual + mediaCells + gaCells;
+    };
     const aggregateBusiness = business => {
       const businessRows = business ? result.rows.filter(row => row.business === business) : result.rows;
-      const dateValue = value => {
-        const match = String(value ?? '').match(/(\d{1,2})월\s*(\d{1,2})일/);
-        return match ? Number(match[1]) * 100 + Number(match[2]) : 9999;
-      };
-      const starts = businessRows.map(row => row.operationStart).sort((a, b) => dateValue(a) - dateValue(b));
-      const ends = businessRows.map(row => row.operationEnd).sort((a, b) => dateValue(b) - dateValue(a));
       const serverTotal = result.businessProgress?.find(item => item.business === business);
       const actual = (business ? serverTotal?.actual : result.weeklyTotal) ?? businessRows.reduce(addMediaTotals, { ...blankMediaTotals });
       const targetRows = business ? businessRows : (result.businessProgress ?? []);
       const target = serverTotal?.target ?? targetRows.map(row => row.target).reduce(addMediaTotals, { ...blankMediaTotals });
-      return { business, operationStart: starts[0] ?? '', operationEnd: ends[0] ?? '', ...withMediaRates(actual), target: withMediaRates(target) };
+      return { business, ...withMediaRates(actual), target: withMediaRates(target) };
     };
     const businessCell = row => testMode ? `<td><span class="media-attribute-badge business-${escapeHtml(row.business.toLowerCase())}">${escapeHtml(row.business)}</span></td>` : '';
     const renderTotalRow = row => {
       const inactive = row.impressions === 0;
-      const gap = (builder, ...args) => inactive ? '' : builder(...args);
-      const period = `${operationDate(row.operationStart)}–${operationDate(row.operationEnd)}`;
-      return `<tr class="media-result-row media-total-row ${inactive ? 'media-inactive-row' : ''}" data-business="${row.business}" data-kpi="TOTAL">${businessCell(row)}<td><span class="media-attribute-badge kpi-total">TOTAL</span></td><td><strong>전체</strong></td><td><strong class="media-total-label">전체 매체 합계</strong></td><td>${period}</td>${metricCell(integer(row.cost), gap(achievementGap, 'cost', row.cost, row.target.cost))}${metricCell(integer(row.impressions), gap(achievementGap, 'impressions', row.impressions, row.target.impressions))}${metricCell(integer(row.clicks), gap(achievementGap, 'clicks', row.clicks, row.target.clicks))}${metricCell(integer(row.views), gap(achievementGap, 'views', row.views, row.target.views))}${metricCell(integer(row.cpm), gap(differenceGap, 'cpm', row.cpm, row.target.cpm))}${metricCell(integer(row.cpc), gap(differenceGap, 'cpc', row.cpc, row.target.cpc))}${metricCell(integer(row.cpv), gap(differenceGap, 'cpv', row.cpv, row.target.cpv))}${metricCell(percent(row.ctr), gap(differenceGap, 'ctr', row.ctr, row.target.ctr))}${metricCell(percent(row.vtr), gap(differenceGap, 'vtr', row.vtr, row.target.vtr))}${metricCell(integer(row.purchases), gap(achievementGap, 'purchases', row.purchases, row.target.purchases))}${metricCell(integer(row.revenue), gap(achievementGap, 'revenue', row.revenue, row.target.revenue))}${isTestReport() ? '' : metricCell(integer(row.cpo), gap(differenceGap, 'cpo', row.cpo, row.target.cpo))}${metricCell(percent(row.cvr), gap(differenceGap, 'cvr', row.cvr, row.target.cvr))}${metricCell(percent(row.roas, 0), gap(differenceGap, 'roas', row.roas, row.target.roas))}${gaConversionCells(row, gap(differenceGap, 'roas', row.gaRoas, row.target.roas))}</tr>`;
+      return `<tr class="media-result-row media-total-row ${inactive ? 'media-inactive-row' : ''}" data-business="${row.business}" data-kpi="TOTAL">${businessCell(row)}<th scope="row" class="report-total-label" colspan="4">TOTAL</th>${metricCells(row)}</tr>`;
     };
     const totalUnits = testMode ? latestWeeklyMediaBusinessProgress.map(item => item.business) : [''];
     const totalRows = totalUnits.map(aggregateBusiness).map(renderTotalRow).join('');
@@ -527,31 +644,163 @@ async function loadCampaignMediaTable() {
       const groupStart = !previous || previous.business !== row.business || previous.kpi !== row.kpi;
       const inactive = row.impressions === 0;
       const period = `${operationDate(row.operationStart)}–${operationDate(row.operationEnd)}`;
-      const gap = (builder, ...args) => inactive ? '' : builder(...args);
-      return `<tr class="media-result-row media-drilldown-row ${groupStart ? 'attribute-group-start' : ''} ${inactive ? 'media-inactive-row' : ''}" data-business="${escapeHtml(row.business)}" data-kpi="${escapeHtml(row.kpi)}" data-media-ad-type="${escapeHtml(row.mediaAdType)}" tabindex="0" aria-label="${escapeHtml(row.media)} 일자별 상세 보기">${businessCell(row)}<td><span class="media-attribute-badge kpi-${kpiClasses[row.kpi] ?? 'other'}">${escapeHtml(row.kpi || '-')}</span></td><td>${escapeHtml(row.platform)}</td><td><strong>${escapeHtml(row.media)}</strong></td><td>${escapeHtml(period)}</td>${metricCell(integer(row.cost), gap(achievementGap, 'cost', row.cost, row.target.cost))}${metricCell(integer(row.impressions), gap(achievementGap, 'impressions', row.impressions, row.target.impressions))}${metricCell(integer(row.clicks), gap(achievementGap, 'clicks', row.clicks, row.target.clicks))}${metricCell(integer(row.views), gap(achievementGap, 'views', row.views, row.target.views))}${metricCell(integer(row.cpm), gap(differenceGap, 'cpm', row.cpm, row.target.cpm))}${metricCell(integer(row.cpc), gap(differenceGap, 'cpc', row.cpc, row.target.cpc))}${metricCell(integer(row.cpv), gap(differenceGap, 'cpv', row.cpv, row.target.cpv))}${metricCell(percent(row.ctr), gap(differenceGap, 'ctr', row.ctr, row.target.ctr))}${metricCell(percent(row.vtr), gap(differenceGap, 'vtr', row.vtr, row.target.vtr))}${metricCell(integer(row.purchases), gap(achievementGap, 'purchases', row.purchases, row.target.purchases))}${metricCell(integer(row.revenue), gap(achievementGap, 'revenue', row.revenue, row.target.revenue))}${isTestReport() ? '' : metricCell(integer(row.cpo), gap(differenceGap, 'cpo', row.cpo, row.target.cpo))}${metricCell(percent(row.cvr), gap(differenceGap, 'cvr', row.cvr, row.target.cvr))}${metricCell(percent(row.roas, 0), gap(differenceGap, 'roas', row.roas, row.target.roas))}${gaConversionCells(row, gap(differenceGap, 'roas', row.gaRoas, row.target.roas))}</tr>`;
+      return `<tr class="media-result-row media-drilldown-row ${groupStart ? 'attribute-group-start' : ''} ${inactive ? 'media-inactive-row' : ''}" data-business="${escapeHtml(row.business)}" data-kpi="${escapeHtml(row.kpi)}" data-media-ad-type="${escapeHtml(row.mediaAdType)}" tabindex="0" aria-label="${escapeHtml(row.media)} 일자별 상세 보기">${businessCell(row)}<td><span class="media-attribute-badge kpi-${kpiClasses[row.kpi] ?? 'other'}">${escapeHtml(row.kpi || '-')}</span></td><td>${escapeHtml(row.platform)}</td><td><strong>${escapeHtml(row.media)}</strong></td><td>${escapeHtml(period)}</td>${metricCells(row)}</tr>`;
     }).join('');
     tableBody.innerHTML = totalRows + detailRows;
   } catch (error) {
     if (requestId !== campaignMediaTableRequestId) return;
+    periodDescription.textContent = '매체별 성과를 불러오지 못했습니다.';
+    goalKpi.innerHTML = '<p class="empty-state">목표별 KPI를 불러오지 못했습니다.</p>';
     tableBody.innerHTML = `<tr><td colspan="${columnCount}" class="empty-state">${escapeHtml(error.message)}</td></tr>`;
+    for (const { unit, body, range, columnCount } of tables) {
+      range.textContent = `${unit} 실적을 불러오지 못했습니다.`;
+      body.innerHTML = `<tr><td colspan="${columnCount}" class="empty-state">${escapeHtml(error.message)}</td></tr>`;
+    }
+    if (!daily) renderBusinessProgress([], [], undefined, business, splitConversions, periodMode);
+    latestWeeklyMediaRows = [];
+    latestWeeklyMediaTotal = {};
+    if (!daily) renderWeeklyMediaTable();
+    renderDailyMediaPerformance();
+  } finally {
+    finishLoading();
   }
 }
 
 const gaCellClass = key => key.startsWith('ga') ? ' class="ga-conversion-cell"' : '';
+const achievementColumn = key => [`${key}Rate`, '달성률', 0, key];
+const mktPurchaseColumns = [purchaseColumns[0], purchaseColumns[1], purchaseColumns[3], purchaseColumns[2], purchaseColumns[4]];
+const mktGaColumns = [...gaConversionColumns.slice(0, 2), ['gaCvr', 'CVR', 2], ['gaCpo', 'CPO'], gaConversionColumns[2]];
+const spendingGroup = ['Spending', 'media', [mediaColumns[0], achievementColumn('cost')]];
+const impressionGroup = ['Impression', 'media', [mediaColumns[1], achievementColumn('impressions')]];
+const clickGroup = ['Click', 'media', [mediaColumns[2], mediaColumns[7], achievementColumn('clicks')]];
+const perfImpressions = ['impressions', '노출수'];
+const perfClicks = ['clicks', '클릭수'];
+const mktMetricGroups = [
+  spendingGroup, impressionGroup, clickGroup,
+  ['View', 'media', [mediaColumns[3], mediaColumns[8], achievementColumn('views')]],
+  ['단가', 'media', mediaColumns.slice(4, 7)],
+  ['Conversion (매체)', 'purchase', mktPurchaseColumns],
+  ['Conversion (GA)', 'ga', mktGaColumns],
+];
+const perfMetricGroups = [
+  spendingGroup,
+  ['Conversion(매체)', 'purchase', [
+    ['purchases', 'Order'], ['revenue', 'Revenue'], achievementColumn('revenue'),
+    ...mktPurchaseColumns.slice(2), achievementColumn('roas'),
+  ]],
+  ['Conversion(GA)', 'ga', [['sessions', '세션'], ['gaPurchases', 'Order'], ['gaRevenue', 'Revenue'], ...mktGaColumns.slice(2)]],
+  ['Impression', 'media', [perfImpressions, achievementColumn('impressions')]],
+  ['Click', 'media', [perfClicks, mediaColumns[7], achievementColumn('clicks')]],
+  ['ROI', 'media', mediaColumns.slice(4, 6)],
+];
+const dailyPerformanceFormats = {
+  MKT: { attributes: ['매체', '광고 유형', '운영 기간'], targets: mediaColumns.slice(0, 4), groups: mktMetricGroups },
+  PERF: {
+    attributes: ['Media', 'Ad.slot', 'Period'],
+    targets: [mediaColumns[0], perfImpressions, perfClicks, purchaseColumns[1], purchaseColumns[4]],
+    groups: perfMetricGroups,
+  },
+};
+const actualColumnCount = groups => groups.reduce((count, [, , columns]) => count + columns.length, 0);
+
+function perfMediaGroup(row) {
+  const name = `${row.mediaAdType} ${row.platform}`;
+  return /\b(?:SA|BSA|SEARCH)\b|(?:네이버|구글)\s*(?:B?SA)|검색|파워링크/i.test(name) ? 'SA' : 'DA';
+}
+
+const perfAdSlots = { 'NV - SA': '파워링크', 'YT - SA': '검색 광고' };
+
+function dailyOperationPeriod(row, endDate, perf) {
+  const date = value => value?.match(/(\d{1,2})월\s*(\d{1,2})일/)?.slice(1).map(Number);
+  const start = date(row.operationStart);
+  const end = date(row.operationEnd);
+  const label = [start, end].filter(Boolean).map(value => value.join('/')).join(' ~ ') || '–';
+  if (!perf || !start || !end || !endDate) return label;
+  const year = Number(endDate.slice(0, 4));
+  const crossesYear = end[0] * 100 + end[1] < start[0] * 100 + start[1];
+  const days = (Date.UTC(year + Number(crossesYear), end[0] - 1, end[1]) - Date.UTC(year, start[0] - 1, start[1])) / 86400000 + 1;
+  return `${label} (${days}일)`;
+}
+
+function renderDailyPerformance(result, { unit, body, attributes, targets, groups }) {
+  const table = body.closest('table');
+  const perf = unit === 'PERF';
+  table.tHead.innerHTML = `<tr>
+    ${attributes.map(label => `<th scope="col" rowspan="3" class="mkt-attribute">${label}</th>`).join('')}
+    <th colspan="${targets.length}" scope="colgroup" class="mkt-forecast">FCST (Media Mix)</th>
+    <th colspan="${actualColumnCount(groups)}" scope="colgroup" class="mkt-actual">ACTUAL (Media)</th>
+  </tr><tr>
+    ${targets.map(([, label]) => `<th scope="col" rowspan="2" class="mkt-forecast">${label}</th>`).join('')}
+    ${groups.map(([label, group, columns]) => `<th colspan="${columns.length}" scope="colgroup" class="mkt-${group}">${label}</th>`).join('')}
+  </tr><tr>
+    ${groups.map(([, group, columns]) => columns.map(([, label]) => `<th scope="col" class="mkt-${group}">${label}</th>`).join('')).join('')}
+  </tr>`;
+
+  const metrics = (actual, goal) => {
+    const target = withMediaRates(goal);
+    const forecast = targets.map(([key, , digits]) => `<td class="mkt-forecast">${formatMediaValue(target[key] || null, digits)}</td>`).join('');
+    const row = withMediaRates(actual);
+    row.gaCvr = mediaRatio(row.gaPurchases, row.clicks, 100);
+    row.gaCpo = mediaRatio(row.cost, row.gaPurchases);
+    const values = groups.map(([, group, columns]) => columns.map(([key, , digits, targetKey], index) => {
+      const start = index === 0 ? ' mkt-group-start' : '';
+      if (!targetKey) return `<td class="mkt-${group}${start}">${formatMediaValue(row[key], digits)}</td>`;
+      const achievement = target[targetKey] && row[targetKey] != null ? row[targetKey] / target[targetKey] * 100 : null;
+      if (achievement === null) return '<td class="mkt-achievement">–</td>';
+      const width = Math.min(100, Math.max(0, achievement));
+      return `<td class="mkt-achievement"><span class="daily-achievement" data-target-met="${achievement >= 100}" style="--daily-achievement:${width}%">${formatMediaValue(achievement, 0)}</span></td>`;
+    }).join('')).join('');
+    return forecast + values;
+  };
+  const sum = rows => rows.reduce(addMediaTotals, { ...blankMediaTotals });
+  const subtotal = (label, actual, target, className) =>
+    `<tr class="${className}"><th scope="row" class="report-total-label" colspan="${attributes.length}">${escapeHtml(label)}</th>${metrics(actual, target)}</tr>`;
+  const groupKey = perf ? perfMediaGroup : row => row.kpi;
+  const groupedRows = Map.groupBy(result.rows, groupKey);
+  const groupOrder = perf ? ['SA', 'DA'].filter(group => groupedRows.has(group)) : [...groupedRows.keys()];
+  const rows = groupOrder.flatMap(group => groupedRows.get(group)).map(row => {
+    const period = dailyOperationPeriod(row, result.endDate, perf);
+    return `<tr class="media-drilldown-row" data-kpi="${escapeHtml(row.kpi)}" data-media-ad-type="${escapeHtml(row.mediaAdType)}" tabindex="0" aria-label="${escapeHtml(row.media)} 일자별 상세 보기">
+      <td>${escapeHtml(row.platform)}</td><th scope="row">${escapeHtml((perf && perfAdSlots[row.mediaAdType]) || row.media)}</th><td>${period}</td>
+      ${metrics(row, row.target)}
+    </tr>`;
+  }).join('');
+  const subtotals = groupOrder.map(group => {
+    const items = groupedRows.get(group);
+    const groupTotals = perf ? null : result.goalKpiRows?.find(row => row.business === unit && row.kpi === group);
+    const label = `${group || '미분류'} TOTAL`;
+    return subtotal(label, groupTotals ?? sum(items), groupTotals?.target ?? sum(items.map(row => row.target)),
+      'mkt-kpi-total');
+  }).join('');
+  const overall = result.businessProgress?.find(row => row.business === unit);
+  body.innerHTML = rows + subtotals + subtotal(`${unit} TOTAL`, overall?.actual ?? result.weeklyTotal ?? sum(result.rows),
+    overall?.target ?? sum(result.rows.map(row => row.target)), 'mkt-grand-total');
+}
+
+function mediaGroupHeaders(attributeCount, purchaseCount) {
+  return `<tr class="media-group-head">
+    <th colspan="${attributeCount}" scope="colgroup" class="attribute-group"><span>01</span>속성</th>
+    <th colspan="${mediaColumns.length}" scope="colgroup" class="media-metric-group"><span>02</span>매체 데이터</th>
+    <th colspan="${purchaseCount}" scope="colgroup" class="purchase-group"><span>03</span>구매 데이터</th>
+    <th colspan="${gaConversionColumns.length}" scope="colgroup" class="ga-conversion-group"><span>04</span>GA 전환 데이터</th>
+  </tr>`;
+}
 
 function renderWeeklyMediaTable() {
   const body = document.querySelector('#campaign-media-weekly-body');
   const table = body.closest('table');
   const testMode = isTestReport();
+  const grouped = testMode || isPrimaryReport();
+  const purchases = testMode ? testPurchaseColumns : purchaseColumns;
   const sourceRows = testMode && weeklyMediaUnit !== 'all'
     ? latestWeeklyMediaRows.filter(row => row.business === weeklyMediaUnit)
     : latestWeeklyMediaRows;
-  const columns = testMode ? [...mediaColumns, ...testPurchaseColumns, ...gaConversionColumns] : [
+  const columns = grouped ? [...mediaColumns, ...purchases, ...gaConversionColumns] : [
     ...mediaColumns.slice(0, 3), mediaColumns[7], ['purchases', '구매'], ['revenue', '매출'], purchaseColumns[4],
   ];
   const attributeCount = 1;
   const columnCount = attributeCount + columns.length;
-  const groupHeaders = testMode ? `<tr class="media-group-head"><th colspan="${attributeCount}" scope="colgroup" class="attribute-group"><span>01</span>속성</th><th colspan="9" scope="colgroup" class="media-metric-group"><span>02</span>매체 데이터</th><th colspan="${testPurchaseColumns.length}" scope="colgroup" class="purchase-group"><span>03</span>구매 데이터</th><th colspan="${gaConversionColumns.length}" scope="colgroup" class="ga-conversion-group"><span>04</span>GA 전환 데이터</th></tr>` : '';
+  const groupHeaders = grouped ? mediaGroupHeaders(attributeCount, purchases.length) : '';
   table.tHead.innerHTML = groupHeaders + `<tr><th scope="col">주차</th>${columns.map(([key, label]) => `<th scope="col"${gaCellClass(key)}>${label}</th>`).join('')}</tr>`;
   const sum = rows => withMediaRates(rows.reduce(addMediaTotals, { ...blankMediaTotals }));
   const groups = new Map();
@@ -587,9 +836,10 @@ function renderDailyMediaPerformance(sourceRows = [], campaignStartDate) {
     addMediaTotals(dailyMap.get(row.metricDate), row);
   });
   const rows = [...dailyMap.values()].map(withMediaRates).sort((a, b) => a.metricDate.localeCompare(b.metricDate));
+  const { columns } = mediaDialogColumns();
   if (!rows.length) {
     chart.innerHTML = '<p class="empty-state">조회된 일자별 그래프 데이터가 없습니다.</p>';
-    body.innerHTML = `<tr><td colspan="${isTestReport() ? 17 : 15}" class="empty-state">조회된 일자별 데이터가 없습니다.</td></tr>`;
+    body.innerHTML = `<tr><td colspan="${1 + columns.length}" class="empty-state">조회된 일자별 데이터가 없습니다.</td></tr>`;
     return;
   }
   let points = rows;
@@ -604,6 +854,7 @@ function renderDailyMediaPerformance(sourceRows = [], campaignStartDate) {
       return dailyMap.get(metricDate) ?? { metricDate };
     });
   }
+  if (isPrimaryReport()) points = rows.map(withGaPurchases);
   const width = 1080, height = 175, left = 38, right = 24, top = 16, bottom = 28;
   const plotHeight = height - top - bottom;
   const step = (width - left - right) / points.length;
@@ -614,9 +865,9 @@ function renderDailyMediaPerformance(sourceRows = [], campaignStartDate) {
   const revenuePath = points.map((row, index) => row.revenue == null ? '' : `${index && points[index - 1].revenue != null ? 'L' : 'M'} ${x(index)} ${revenueY(row.revenue)}`).join(' ');
   const labelInterval = Math.max(1, Math.ceil(points.length / 10));
   chart.innerHTML = `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${points[0].metricDate} ~ ${points.at(-1).metricDate} 광고비와 매출 추이">${[0,1,2,3,4].map(index => `<line class="daily-grid" x1="${left}" y1="${top + plotHeight * index / 4}" x2="${width-right}" y2="${top + plotHeight * index / 4}"/>`).join('')}${points.map((row, index) => { if (row.cost == null) return ''; const barHeight = plotHeight * row.cost / maxCost; return `<rect class="daily-media-cost-bar" x="${left + step * index + step * .2}" y="${top + plotHeight - barHeight}" width="${step * .6}" height="${barHeight}" rx="3"/>`; }).join('')}<path class="daily-media-revenue-line" d="${revenuePath}"/>${points.map((row,index) => row.revenue == null ? '' : `<circle class="daily-media-revenue-point" cx="${x(index)}" cy="${revenueY(row.revenue)}" r="3"/>`).join('')}${points.map((row,index) => index % labelInterval === 0 || index === points.length - 1 ? `<text class="daily-label" x="${x(index)}" y="${height-8}" text-anchor="middle">${Number(row.metricDate.slice(5,7))}/${Number(row.metricDate.slice(8,10))}</text>` : '').join('')}</svg>`;
-  const integer = value => formatMediaValue(value);
-  const percent = (value, digits = 2) => formatMediaValue(value, digits);
-  body.innerHTML = rows.map(row => `<tr class="media-result-row"><td><strong>${row.metricDate.slice(2).replaceAll('-', '/')}</strong></td><td>${integer(row.cost)}</td><td>${integer(row.impressions)}</td><td>${integer(row.clicks)}</td><td>${integer(row.views)}</td><td>${integer(row.cpm)}</td><td>${integer(row.cpc)}</td><td>${integer(row.cpv)}</td><td>${percent(row.ctr)}</td><td>${percent(row.vtr)}</td><td>${integer(row.purchases)}</td><td>${integer(row.revenue)}</td>${isTestReport() ? '' : `<td>${integer(row.cpo)}</td>`}<td>${percent(row.cvr)}</td><td>${percent(row.roas, 0)}</td>${gaConversionCells(row)}</tr>`).join('');
+  body.innerHTML = rows.map(row => `<tr class="media-result-row"><td><strong>${row.metricDate.slice(2).replaceAll('-', '/')}</strong></td>${mediaMetricCells(columns, row)}</tr>`).join('');
+  const total = withMediaRates(rows.reduce(addMediaTotals, { ...blankMediaTotals }));
+  prependDailyTotal(body, mediaMetricCells(columns, total));
 }
 
 const creativeHighlightsByKpi = new Map([
@@ -626,48 +877,64 @@ const creativeHighlightsByKpi = new Map([
   ['전환', ['roas']],
 ]);
 
-function openMediaDetailDialog(mediaAdType, kpi) {
+function mediaDialogColumns() {
+  const purchases = isTestReport() ? testPurchaseColumns : purchaseColumns;
+  const grouped = isPrimaryReport() || isTestReport();
+  return {
+    columns: [...mediaColumns, ...purchases, ...(grouped ? gaConversionColumns : [])],
+    groupHeaders: grouped ? mediaGroupHeaders(1, purchases.length) : '',
+  };
+}
+
+function openMediaDetailDialog(mediaAdType, kpi, source) {
   const dialog = document.querySelector('#media-detail-dialog');
-  const matches = row => row.mediaAdType === mediaAdType && (isTestReport() || row.kpi === kpi);
-  const groupRows = latestMediaDetailRows.filter(matches);
-  const dailySource = latestMediaDailyRows.filter(matches);
-  const creativeSource = latestMediaCreativeRows.filter(matches);
+  const testMode = isTestReport();
+  const matches = row => row.mediaAdType === mediaAdType && (testMode || row.kpi === kpi);
+  const groupRows = (source ? source.rows : latestMediaDetailRows).filter(matches);
+  const dailySource = (source ? source.mediaDaily ?? [] : latestMediaDailyRows).filter(matches);
+  const creativeSource = (source ? source.mediaCreative ?? [] : latestMediaCreativeRows).filter(matches);
   const historyByDate = new Map();
-  latestMediaHistoryRows.filter(row => row.mediaAdType === mediaAdType).forEach(row => {
+  (source ? source.mediaHistory ?? [] : latestMediaHistoryRows).filter(row => row.mediaAdType === mediaAdType).forEach(row => {
     if (!historyByDate.has(row.date)) historyByDate.set(row.date, []);
     historyByDate.get(row.date).push(row.history);
   });
   if (!groupRows.length) return;
-  const integer = value => formatMediaValue(value);
-  const percent = (value, digits = 2) => formatMediaValue(value, digits);
-  const calculate = row => isTestReport() ? withMediaRates(row) : ({ ...row, cpm: row.impressions ? row.cost / row.impressions * 1000 : 0, cpc: row.clicks ? row.cost / row.clicks : 0, cpv: row.views ? row.cost / row.views : 0, ctr: row.impressions ? row.clicks / row.impressions * 100 : 0, vtr: row.impressions ? row.views / row.impressions * 100 : 0, cpo: row.purchases ? row.cost / row.purchases : 0, cvr: row.clicks ? row.purchases / row.clicks * 100 : 0, roas: row.cost ? row.revenue / row.cost * 100 : 0 });
   const dailyMap = new Map();
   dailySource.forEach(row => {
     if (!dailyMap.has(row.metricDate)) dailyMap.set(row.metricDate, { metricDate: row.metricDate, ...blankMediaTotals });
     const daily = dailyMap.get(row.metricDate);
     addMediaTotals(daily, row);
   });
-  const dailyRows = [...dailyMap.values()].map(calculate).sort((a, b) => a.metricDate.localeCompare(b.metricDate));
+  const dailyRows = [...dailyMap.values()].map(withMediaRates).sort((a, b) => a.metricDate.localeCompare(b.metricDate));
   const first = groupRows[0];
   document.querySelector('#media-detail-dialog-title').textContent = `${first.platform} · ${first.media}`;
-  document.querySelector('#media-detail-dialog-subtitle').textContent = `${mediaAdType} · ${isTestReport() ? '전일까지 누적' : '선택 기간'} 및 일자별 실적`;
-  document.querySelector('#media-dialog-daily-body').innerHTML = dailyRows.length ? dailyRows.map(row => {
+  document.querySelector('#media-detail-dialog-subtitle').textContent = `${mediaAdType} · ${testMode ? '전일까지 누적' : '선택 기간'} 및 일자별 실적`;
+  const { columns, groupHeaders } = mediaDialogColumns();
+  const columnCount = 1 + columns.length;
+  const dailyBody = document.querySelector('#media-dialog-daily-body');
+  dailyBody.closest('table').tHead.innerHTML = groupHeaders + `<tr><th scope="col">일자</th>${columns.map(([key, label]) => `<th scope="col"${gaCellClass(key)}>${label}</th>`).join('')}</tr>`;
+  dailyBody.innerHTML = dailyRows.length ? dailyRows.map(row => {
     const histories = historyByDate.get(row.metricDate) ?? [];
-    const historyRow = histories.length ? `<tr class="media-history-row"><td colspan="${isTestReport() ? 14 : 15}"><span>히스토리</span>${histories.map(history => `<p>${escapeHtml(history)}</p>`).join('')}</td></tr>` : '';
-    return `<tr><td><strong>${row.metricDate.slice(2).replaceAll('-', '/')}</strong></td><td>${integer(row.cost)}</td><td>${integer(row.impressions)}</td><td>${integer(row.clicks)}</td><td>${integer(row.views)}</td><td>${integer(row.cpm)}</td><td>${integer(row.cpc)}</td><td>${integer(row.cpv)}</td><td>${percent(row.ctr)}</td><td>${percent(row.vtr)}</td><td>${integer(row.purchases)}</td><td>${integer(row.revenue)}</td>${isTestReport() ? '' : `<td>${integer(row.cpo)}</td>`}<td>${percent(row.cvr)}</td><td>${percent(row.roas, 0)}</td></tr>${historyRow}`;
-  }).join('') : `<tr><td colspan="${isTestReport() ? 14 : 15}" class="empty-state">해당 매체의 일자별 데이터가 없습니다.</td></tr>`;
+    const historyRow = histories.length ? `<tr class="media-history-row"><td colspan="${columnCount}"><span>히스토리</span>${histories.map(history => `<p>${escapeHtml(history)}</p>`).join('')}</td></tr>` : '';
+    return `<tr><td><strong>${row.metricDate.slice(2).replaceAll('-', '/')}</strong></td>${mediaMetricCells(columns, row)}</tr>${historyRow}`;
+  }).join('') : `<tr><td colspan="${columnCount}" class="empty-state">해당 매체의 일자별 데이터가 없습니다.</td></tr>`;
+  const dailyTotal = withMediaRates(dailyRows.reduce(addMediaTotals, { ...blankMediaTotals }));
+  if (dailyRows.length) prependDailyTotal(dailyBody, mediaMetricCells(columns, dailyTotal));
   const creativeMap = new Map();
   creativeSource.forEach(row => {
     if (!creativeMap.has(row.adName)) creativeMap.set(row.adName, { adName: row.adName, ...blankMediaTotals });
     const creative = creativeMap.get(row.adName);
     addMediaTotals(creative, row);
   });
-  const creativeRows = [...creativeMap.values()].map(calculate);
+  const creativeRows = [...creativeMap.values()].map(withMediaRates);
   dialogCreativeRows = creativeRows;
-  dialogCreativeHighlights = isTestReport() ? (creativeHighlightsByKpi.get(kpi) ?? []) : ['cpv', 'ctr', 'roas'];
+  dialogCreativeHighlights = testMode ? (creativeHighlightsByKpi.get(kpi) ?? []) : ['cpv', 'ctr', isPrimaryReport() ? 'gaRoas' : 'roas'];
   creativeSort = { key: 'cost', direction: 'desc' };
+  document.querySelector('#media-dialog-creative-table thead').innerHTML = groupHeaders + `<tr>${[['adName', '광고 이름'], ...columns].map(([key, label]) =>
+    `<th scope="col" data-sort-key="${key}"${gaCellClass(key)}><button type="button">${label}</button></th>`).join('')}</tr>`;
   renderDialogCreativeTable();
-  const totalKeys = [['cost', '광고비'], ['impressions', '노출'], ['clicks', '클릭'], ['views', '조회'], ['purchases', '구매수'], ['revenue', '총수익']];
+  const totalKeys = [['cost', '광고비'], ['impressions', '노출'], ['clicks', '클릭'], ['views', '조회'], ['purchases', '구매'], ['revenue', '매출']];
+  if (groupHeaders) totalKeys.push(['gaPurchases', 'GA 구매'], ['gaRevenue', 'GA 매출']);
   const sumRows = rows => rows.reduce((total, row) => {
     totalKeys.forEach(([key]) => { total[key] += Number(row[key]) || 0; });
     return total;
@@ -686,56 +953,94 @@ function openMediaDetailDialog(mediaAdType, kpi) {
 }
 
 function renderDialogCreativeTable() {
-  const integer = value => formatMediaValue(value);
-  const percent = (value, digits = 2) => formatMediaValue(value, digits);
+  const { columns } = mediaDialogColumns();
   const highlighted = key => dialogCreativeHighlights.includes(key);
-  const metricCell = (key, value) => `<td${highlighted(key) ? ' class="metric-highlight"' : ''}>${value}</td>`;
-  const direction = creativeSort.direction === 'asc' ? 1 : -1;
-  const rows = [...dialogCreativeRows].sort((a, b) => {
-    const comparison = creativeSort.key === 'adName'
-      ? String(a.adName).localeCompare(String(b.adName), 'ko', { numeric: true })
-      : (Number(a[creativeSort.key]) || 0) - (Number(b[creativeSort.key]) || 0);
-    return comparison * direction || a.adName.localeCompare(b.adName, 'ko', { numeric: true });
-  });
+  const { key, direction } = creativeSort;
+  const rows = dialogCreativeRows.toSorted((a, b) =>
+    compareReportValues(a[key], b[key], direction) || reportSortText.compare(a.adName, b.adName));
   document.querySelectorAll('#media-dialog-creative-table th[data-sort-key]').forEach(header => {
     const active = header.dataset.sortKey === creativeSort.key;
     header.classList.toggle('metric-highlight', highlighted(header.dataset.sortKey));
     header.setAttribute('aria-sort', active ? (creativeSort.direction === 'asc' ? 'ascending' : 'descending') : 'none');
   });
-  document.querySelector('#media-dialog-creative-body').innerHTML = rows.length ? rows.map(row => `<tr><td><strong>${escapeHtml(row.adName)}</strong></td><td>${integer(row.cost)}</td><td>${integer(row.impressions)}</td><td>${integer(row.clicks)}</td><td>${integer(row.views)}</td>${metricCell('cpm', integer(row.cpm))}${metricCell('cpc', integer(row.cpc))}${metricCell('cpv', integer(row.cpv))}${metricCell('ctr', percent(row.ctr))}${metricCell('vtr', percent(row.vtr))}<td>${integer(row.purchases)}</td><td>${integer(row.revenue)}</td>${isTestReport() ? '' : `<td>${integer(row.cpo)}</td>`}<td>${percent(row.cvr)}</td>${metricCell('roas', percent(row.roas, 0))}</tr>`).join('') : `<tr><td colspan="${isTestReport() ? 14 : 15}" class="empty-state">해당 매체의 광고소재 데이터가 없습니다.</td></tr>`;
+  document.querySelector('#media-dialog-creative-body').innerHTML = rows.length ? rows.map(row => {
+    const metrics = columns.map(([key, , digits]) => {
+      const classes = [key.startsWith('ga') && 'ga-conversion-cell', highlighted(key) && 'metric-highlight'].filter(Boolean);
+      return `<td class="${classes.join(' ')}">${formatMediaValue(row[key], digits)}</td>`;
+    }).join('');
+    return `<tr><td><strong>${escapeHtml(row.adName)}</strong></td>${metrics}</tr>`;
+  }).join('') : `<tr><td colspan="${1 + columns.length}" class="empty-state">해당 매체의 광고소재 데이터가 없습니다.</td></tr>`;
 }
 
-function renderBusinessProgress(progress = [], rows = []) {
-  const container = document.querySelector('#business-progress-cards');
-  const fallback = ['MKT', 'PERF'].map(business => {
-    const businessRows = rows.filter(row => row.business === business);
-    const actual = businessRows.reduce((sum, row) => ({ cost: sum.cost + row.cost, impressions: sum.impressions + row.impressions, clicks: sum.clicks + row.clicks, views: sum.views + row.views, revenue: sum.revenue + row.revenue }), { cost: 0, impressions: 0, clicks: 0, views: 0, revenue: 0 });
-    const target = businessRows.reduce((sum, row) => ({ cost: sum.cost + row.target.cost, impressions: sum.impressions + row.target.impressions, clicks: sum.clicks + row.target.clicks, views: sum.views + row.target.views, revenue: sum.revenue + row.target.revenue }), { cost: 0, impressions: 0, clicks: 0, views: 0, revenue: 0 });
-    return { business, dateProgress: null, actual, target, rates: Object.fromEntries(Object.keys(actual).map(key => [key, target[key] ? actual[key] / target[key] * 100 : 0])) };
-  });
-  const values = progress.length ? progress : fallback;
+function businessProgressMetrics(item, splitConversions) {
   const definitions = [
-    ['cost', '광고비'], ['impressions', '노출'], ['clicks', '클릭'], ['views', '조회'], ['revenue', isTestReport() ? '총수익(매체)' : '총수익'],
+    ['cost', '광고비'], ['impressions', '노출'], ['clicks', '클릭'], ['views', '조회'], ['revenue', isTestReport() ? '매출(매체)' : '매출'],
   ];
-  const formatValue = value => formatMediaValue(value);
-  container.innerHTML = values.map(item => {
-    const dateLabel = item.dateProgress === null ? '–' : `${Math.round(item.dateProgress)}%`;
-    const color = item.business === 'MKT' ? '#48d9ff' : '#ff8ca2';
-    const metrics = definitions.map(([key, label]) => {
-      const rate = item.rates[key];
-      const width = Math.min(100, Math.max(0, rate ?? 0));
-      return `<div title="실적 ${formatValue(item.actual[key])} / 목표 ${formatValue(item.target[key])}"><span>${label} <b>${formatMediaValue(isTestReport() ? rate : rate ?? 0, 0)}</b></span><i><em style="--progress:${width}%"></em></i></div>`;
-    }).join('');
-    return `<article class="business-progress-card"><div class="business-card-head"><span><i style="background:${color}"></i>${item.business}</span><strong>날짜 진척률 ${dateLabel}</strong></div><div class="business-metrics"><div class="date-progress-metric"><span>날짜 진척률 <b>${dateLabel}</b></span><i><em style="--progress:${item.dateProgress === null ? 0 : item.dateProgress}%"></em></i></div>${metrics}</div></article>`;
+  return definitions.map(([key, label]) => {
+    const actual = splitConversions && key === 'revenue' ? item.actual.gaRevenue : item.actual[key];
+    const target = item.target[key];
+    const rate = splitConversions && key === 'revenue' ? mediaRatio(actual, target, 100) : item.rates[key];
+    const width = Math.min(100, Math.max(0, rate ?? 0));
+    return `<div title="실적 ${formatMediaValue(actual)} / 목표 ${formatMediaValue(target)}"><span>${label} <b>${formatMediaValue(isTestReport() ? rate : rate ?? 0, 0)}</b></span><i><em style="--progress:${width}%"></em></i></div>`;
   }).join('');
 }
 
-function renderGoalKpiGaps(rows = []) {
+function businessProgressControls(item, asOf, periodMode) {
+  const progress = getCalendarProgress(asOf, item?.overallStart, item?.overallEnd);
+  return [
+    ['campaign', '캠페인 진척률', progress.campaign, '조회 종료일까지의 캠페인 누적 실적'],
+    ['month', '월 기준 진척률', progress.month, '조회 시작일이 속한 달 전체 실적'],
+  ].map(([mode, label, value, description]) => {
+    const text = `${label} ${value === null ? '–' : `${Math.round(value)}%`}`;
+    return isTestReport() ? `<strong>${text}</strong>`
+      : `<button type="button" data-progress-mode="${mode}" aria-pressed="${mode === periodMode}" title="${description}">${text}</button>`;
+  }).join('');
+}
+
+function renderDailyPeriodControls(items, asOf, periodMode) {
+  document.querySelector('#mkt-daily-period-controls').innerHTML = businessProgressControls(items.find(Boolean), asOf, periodMode);
+}
+
+function renderBusinessProgress(progress = [], rows = [], asOf, selectedBusiness = 'all', splitConversions, periodMode) {
+  const container = document.querySelector('#business-progress-cards');
+  const businesses = selectedBusiness !== 'all' ? [selectedBusiness] : ['MKT', 'PERF'];
+  const fallback = businesses.map(business => {
+    const businessRows = rows.filter(row => row.business === business);
+    const actual = businessRows.reduce((sum, row) => ({ cost: sum.cost + row.cost, impressions: sum.impressions + row.impressions, clicks: sum.clicks + row.clicks, views: sum.views + row.views, revenue: sum.revenue + row.revenue }), { cost: 0, impressions: 0, clicks: 0, views: 0, revenue: 0 });
+    const target = businessRows.reduce((sum, row) => ({ cost: sum.cost + row.target.cost, impressions: sum.impressions + row.target.impressions, clicks: sum.clicks + row.target.clicks, views: sum.views + row.target.views, revenue: sum.revenue + row.target.revenue }), { cost: 0, impressions: 0, clicks: 0, views: 0, revenue: 0 });
+    return { business, actual, target, rates: Object.fromEntries(Object.keys(actual).map(key => [key, target[key] ? actual[key] / target[key] * 100 : 0])) };
+  });
+  const values = progress.length ? progress : fallback;
+  container.innerHTML = values.map(item => {
+    const color = item.business === 'MKT' ? '#48d9ff' : '#ff8ca2';
+    const controls = businessProgressControls(item, asOf, periodMode);
+    return `<article class="business-progress-card"><div class="business-card-head"><span><i style="background:${color}"></i>${escapeHtml(item.business)}</span><div class="business-calendar-progress">${controls}</div></div><div class="business-metrics">${businessProgressMetrics(item, splitConversions)}</div></article>`;
+  }).join('');
+}
+
+function renderGoalKpiGaps(rows = [], business = 'all') {
   const container = document.querySelector('#goal-kpi-grid');
-  const trafficMetric = isTestReport()
+  const testMode = isTestReport();
+  const split = !testMode && business === 'all';
+  const units = split ? ['MKT', 'PERF'] : [business];
+  container.dataset.split = String(split);
+  container.innerHTML = units.map(unit => {
+    const unitRows = split ? rows.filter(row => row.business === unit) : rows;
+    return `<div class="goal-kpi-unit">${split ? `<h3>${unit}</h3>` : ''}<div class="goal-kpi-grid">${goalKpiCards(unitRows, unit, testMode)}</div></div>`;
+  }).join('');
+}
+
+function goalKpiCards(rows, business, testMode) {
+  const perfMode = business === 'PERF';
+  const trafficMetric = testMode
     ? { metric: 'cpc', metricLabel: 'CPC', unit: 'currency' }
     : { metric: 'ctr', metricLabel: 'CTR', unit: 'percent' };
-  const definitions = [
+  const definitions = perfMode ? [
+    { kpi: '조회', label: 'VIEW', metric: 'impressions', metricLabel: '노출', color: '#a99eff', unit: 'count' },
+    { kpi: '트래픽', label: 'TRAFFIC', metric: 'clicks', metricLabel: '클릭', color: '#ff8ca2', unit: 'count' },
+    { kpi: '전환', label: 'CONVERSION', metric: 'purchases', metricLabel: '구매(GA)', color: '#62e2c2', unit: 'count' },
+    { kpi: '전환', label: 'CONVERSION', metric: 'revenue', metricLabel: '매출(GA)', color: '#62e2c2', unit: 'currency' },
+  ] : [
     { kpi: '도달', label: 'REACH', metric: 'cpm', metricLabel: 'CPM', color: '#48d9ff', unit: 'currency' },
     { kpi: '조회', label: 'VIEW', metric: 'cpv', metricLabel: 'CPV', color: '#a99eff', unit: 'currency' },
     { kpi: '트래픽', label: 'TRAFFIC', color: '#ff8ca2', ...trafficMetric },
@@ -751,37 +1056,57 @@ function renderGoalKpiGaps(rows = []) {
     ctr: values.impressions ? values.clicks / values.impressions * 100 : 0,
     roas: values.cost ? values.revenue / values.cost * 100 : 0,
   })[metric];
-  const format = (value, definition) => value == null ? '–' : definition.unit === 'currency' ? `${number.format(Math.round(value))}원` : `${value.toFixed(definition.metric === 'roas' ? 0 : 2)}%`;
-  container.innerHTML = definitions.map(definition => {
-    const goalRows = rows.filter(row => row.kpi === definition.kpi);
-    const values = isTestReport()
+  const format = (value, definition, difference = false) => {
+    if (value == null) return '–';
+    if (definition.unit === 'percent') return `${value.toFixed(definition.metric === 'roas' ? 0 : 2)}${difference ? '%p' : '%'}`;
+    return number.format(Math.round(value)) + (definition.unit === 'currency' ? '원' : '건');
+  };
+  const useMetricTotals = testMode || perfMode;
+  return definitions.map(definition => {
+    const matchedRows = rows.filter(row => row.kpi === definition.kpi);
+    const needsPerfTotals = perfMode && ['impressions', 'clicks'].includes(definition.metric)
+      && !matchedRows.some(row => row[definition.metric] != null);
+    const goalRows = needsPerfTotals ? rows : matchedRows;
+    const values = useMetricTotals
       ? { actual: withMediaRates(goalRows.reduce(addMediaTotals, { ...blankMediaTotals })), target: withMediaRates(goalRows.map(row => row.target).reduce(addMediaTotals, { ...blankMediaTotals })) }
       : aggregate(goalRows);
-    const target = isTestReport() ? values.target[definition.metric] : metricValue(definition.metric, values.target);
-    const actual = isTestReport() ? values.actual[definition.metric] : metricValue(definition.metric, values.actual);
+    const targetValue = useMetricTotals ? values.target[definition.metric] : metricValue(definition.metric, values.target);
+    const target = perfMode && targetValue === 0 ? null : targetValue;
+    const actual = useMetricTotals ? values.actual[definition.metric] : metricValue(definition.metric, values.actual);
     const gap = actual - target;
     const sign = gap > 0 ? '+' : gap < 0 ? '−' : '';
-    const gapValue = actual == null || target == null ? '–' : definition.unit === 'currency' ? `${sign}${number.format(Math.round(Math.abs(gap)))}원` : `${sign}${Math.abs(gap).toFixed(definition.metric === 'roas' ? 0 : 2)}%p`;
+    const gapValue = actual == null || target == null ? '–' : sign + format(Math.abs(gap), definition, true);
     return `<article style="--goal-color:${definition.color}"><div class="goal-kpi-top"><span>${definition.label} · ${definition.metricLabel}</span></div><div class="goal-kpi-value"><strong>${gapValue}</strong></div><div class="goal-kpi-meta"><span>목표 <b>${format(target, definition)}</b></span><span>달성 <b>${format(actual, definition)}</b></span></div></article>`;
   }).join('');
 }
 
-function updateCampaignDrilldown(level = 'campaign') {
+let dailyBusinessFilter = false;
+let otherReportBusiness = 'all';
+
+function updateCampaignBusinessOptions(hash = window.location.hash) {
   const businessSelect = document.querySelector('#campaign-business');
-  const previousBusiness = businessSelect.value;
+  const daily = dailyReportBrands.has(hash);
+  let selected = businessSelect.value;
+  if (daily && !dailyBusinessFilter) otherReportBusiness = selected;
+  if (!daily && dailyBusinessFilter) selected = otherReportBusiness;
+  dailyBusinessFilter = daily;
+  const test = isTestReport(hash);
   const campaignSelect = document.querySelector('#campaign-select');
-  if (level === 'campaign') {
-    const available = getAvailableBusinesses(campaignFilterRows, isTestReport() ? campaignSelect.value : 'all');
-    const businesses = isTestReport() ? available : ['PERF', 'MKT', ...available.filter(business => !['PERF', 'MKT'].includes(business))];
-    businessSelect.innerHTML = '<option value="all">통합</option>' + businesses.map(business => {
-      const option = document.createElement('option');
-      option.value = business;
-      option.textContent = business;
-      return option.outerHTML;
-    }).join('');
-    businessSelect.value = businesses.includes(previousBusiness) ? previousBusiness : 'all';
-    businessSelect.disabled = businesses.length === 0;
-  }
+  const available = getAvailableBusinesses(campaignFilterRows, test ? campaignSelect.value : 'all');
+  const dailyBusinesses = ['PERF', 'MKT'];
+  const businesses = daily ? dailyBusinesses : test ? available
+    : [...dailyBusinesses, ...available.filter(business => !dailyBusinesses.includes(business))];
+  const options = businesses.map(business => new Option(business, business));
+  if (!daily) options.unshift(new Option('통합', 'all'));
+  businessSelect.replaceChildren(...options);
+  businessSelect.value = options.some(option => option.value === selected) ? selected : options[0].value;
+  businessSelect.disabled = businesses.length === 0;
+}
+
+function updateCampaignDrilldown(level = 'campaign') {
+  if (level === 'campaign') updateCampaignBusinessOptions();
+  const businessSelect = document.querySelector('#campaign-business');
+  const campaignSelect = document.querySelector('#campaign-select');
   const business = businessSelect.value;
   const campaign = campaignSelect.value;
   campaignMediaOptions = campaignFilterRows.length
@@ -789,6 +1114,7 @@ function updateCampaignDrilldown(level = 'campaign') {
     : legacyCampaignMediaOptions;
   selectedCampaignMedia = new Set(campaignMediaOptions);
   renderCampaignMediaOptions(campaignMediaOptions);
+  syncSelectedCampaignPeriod();
   if (isTestReport()) renderCampaignReport();
 }
 
@@ -828,7 +1154,7 @@ function renderWeeklyGaTable(rows = []) {
     return `<small class="ga-delta ${positive ? 'up' : 'down'}">${change >= 0 ? '▲' : '▼'} ${Math.abs(change).toFixed(1)}%</small>`;
   };
   const duration = seconds => `${Math.floor(seconds / 60)}분 ${String(seconds % 60).padStart(2, '0')}초`;
-  const cell = (value, comparison, formatted = number.format(value), invert = false) => value == null ? '<td>–</td>' : `<td><div class="ga-cell"><strong>${formatted}</strong>${delta(value, comparison, invert)}</div></td>`;
+  const cell = (value, comparison, formatted = number.format(value), invert = false) => value == null ? '<td>–</td>' : `<td data-sort-value="${value}"><div class="ga-cell"><strong>${formatted}</strong>${delta(value, comparison, invert)}</div></td>`;
   const modeRows = rows.filter(row => (row.viewMode ?? 'combined') === weeklyGaViewMode
     && (!businessMode || ['MKT', 'PERF'].includes(row.business)));
   const selectedStart = new Date(`${startDate.value}T00:00:00`);
@@ -1002,14 +1328,78 @@ function updatePeriodStackVisibility() {
 }
 
 const isTestReport = (hash = window.location.hash) => hash === '#test-report';
+const isMediaProductReport = (hash = window.location.hash) => hash === '#media-product-report';
+const dailyReportBrands = new Map([['#report-daily', 'BY'], ['#report-daily-bk', 'BK']]);
+let dailyBoardModule;
 const primaryReportRoutes = new Map([
   ['#report-summary', 'summary'], ['#report-media', 'media'], ['#report-creative', 'creative'], ['#report-mix', 'mix'],
+  ...[...dailyReportBrands.keys()].map(hash => [hash, 'media']),
 ]);
 const isPrimaryReport = (hash = window.location.hash) => primaryReportRoutes.has(hash);
 const isCampaignReport = (hash = window.location.hash) => hash === '#campaign-report' || isTestReport(hash) || isPrimaryReport(hash);
-const campaignBrand = () => isTestReport() ? 'all' : document.querySelector('#campaign-brand').value;
+const campaignBrand = (hash = window.location.hash) => isTestReport(hash) ? 'all' : dailyReportBrands.get(hash) ?? document.querySelector('#campaign-brand').value;
 const campaignOptionsKey = () => isTestReport() ? 'test' : campaignBrand();
 const activeCampaignTab = () => document.querySelector('[data-report-tab].active')?.dataset.reportTab ?? 'summary';
+
+function updateDailyPerformanceLayout(hash = window.location.hash) {
+  const business = document.querySelector('#campaign-business').value;
+  const daily = dailyReportBrands.has(hash);
+  const tables = Object.entries(dailyPerformanceFormats).flatMap(([unit, format]) => {
+    const wrapper = document.querySelector(`[data-daily-performance-business="${unit}"]`);
+    const visible = daily && business === unit;
+    wrapper.hidden = !visible;
+    const range = wrapper.querySelector('.panel-subtitle');
+    range.hidden = !visible || business !== 'all';
+    return visible ? [{ unit, ...format, body: wrapper.querySelector('tbody'), range,
+      columnCount: format.attributes.length + format.targets.length + actualColumnCount(format.groups) }] : [];
+  });
+  const singleBusiness = tables.length === 1;
+  document.querySelector('.performance-progress-row').hidden = daily;
+  document.querySelector('.media-weekly-panel').hidden = daily;
+  document.querySelector('#campaign-daily-section-number').textContent = `${daily ? '02' : '03'} · DAILY MEDIA PERFORMANCE`;
+  document.querySelector('#campaign-media-performance-wrap').hidden = singleBusiness;
+  document.querySelector('#mkt-daily-period-controls').hidden = !tables.length;
+  document.querySelector('#by-board-add').textContent = tables.length ? '데일리리포트 작성' : '글 작성';
+  return { tables, singleBusiness, daily };
+}
+
+function applyDailyBoardScope({ business, campaign }) {
+  const businessSelect = document.querySelector('#campaign-business');
+  const campaignSelect = document.querySelector('#campaign-select');
+  if (campaignSelect.disabled || campaignOptionsMode !== campaignOptionsKey()
+    || ![...businessSelect.options].some(option => option.value === business)
+    || (campaign !== 'all' && !campaignChoicesFor(business).includes(campaign))) return false;
+  if (businessSelect.value === business && campaignSelect.value === campaign) return true;
+  businessSelect.value = business;
+  setCampaignChoices(campaign);
+  updateCampaignDrilldown('campaign');
+  showCampaignTab(activeCampaignTab());
+  return true;
+}
+
+function updateDailyBoard(hash = window.location.hash) {
+  const board = document.querySelector('#by-daily-board');
+  const brand = dailyReportBrands.get(hash);
+  if (!brand || campaignOptionsMode !== brand) {
+    board.hidden = true;
+    return;
+  }
+  const finishLoading = beginReportLoad('board-module');
+  const stillActive = () => dailyReportBrands.get(window.location.hash) === brand && campaignOptionsMode === brand;
+  dailyBoardModule ??= import('./by-daily-board.js');
+  dailyBoardModule.then(({ showDailyBoard }) => {
+    if (!stillActive()) return;
+    showDailyBoard(brand, appliedMediaPeriod?.end ?? endDate.value, {
+      business: document.querySelector('#campaign-business').value,
+      campaign: document.querySelector('#campaign-select').value || 'all',
+    }, { onScopeChange: applyDailyBoardScope, beginLoading: () => beginReportLoad('board-posts') });
+  }).catch(() => {
+    if (!stillActive()) return;
+    board.setAttribute('aria-label', `${brand} 데일리리포트 게시판`);
+    board.hidden = false;
+    document.querySelector('#by-board-status').textContent = '게시판을 불러오지 못했습니다. Launcher 미리보기를 다시 실행해 주세요.';
+  }).finally(finishLoading);
+}
 
 function campaignFilterParams({ includePeriod = false } = {}) {
   const params = new URLSearchParams({ campaign: document.querySelector('#campaign-select').value });
@@ -1037,14 +1427,14 @@ function positionCampaignFilters(inHeader) {
     document.querySelector('#test-report-data-label').after(campaign);
     document.querySelector('#campaign-summary-filters').append(business, media);
   }
-  brand.hidden = !inHeader;
+  brand.hidden = !inHeader || dailyReportBrands.has(window.location.hash);
 }
 
 function updateCampaignPeriodControls(campaignMode, testMode, tab) {
   const fixed = campaignMode && testMode && tab === 'media';
   const unavailable = campaignMode && testMode && tab === 'mix';
-  document.querySelector('#primary-period-control').hidden = fixed || (campaignMode && tab === 'mix');
-  document.querySelector('#comparison-period-control').hidden = campaignMode;
+  document.querySelector('#primary-period-control').hidden = fixed || unavailable;
+  document.querySelector('#selected-campaign-period').hidden = !campaignMode || fixed || unavailable;
   document.querySelector('#campaign-fixed-period').hidden = !fixed;
   document.querySelector('#campaign-unavailable-period').hidden = !unavailable;
   const compare = campaignMode && !testMode && tab === 'summary';
@@ -1053,14 +1443,30 @@ function updateCampaignPeriodControls(campaignMode, testMode, tab) {
 }
 
 function showReportView(hash = window.location.hash) {
+  if (campaignPeriodDraft) closePeriodPicker();
+  updateReportLoading();
   const campaignMode = isCampaignReport(hash);
   const testMode = isTestReport(hash);
+  const dailyBrand = dailyReportBrands.get(hash);
+  const changedBusinessOptions = campaignMode && dailyBusinessFilter !== Boolean(dailyBrand);
+  if (changedBusinessOptions) updateCampaignBusinessOptions(hash);
+  updateDailyPerformanceLayout(hash);
   const report = document.querySelector('#campaign-report');
   const changedSource = (report.dataset.testMode === 'true') !== testMode;
+  const mediaScope = `${campaignBrand(hash)}:${isPrimaryReport(hash)}`;
+  const changedMediaScope = report.dataset.mediaScope !== mediaScope;
+  report.dataset.mediaScope = mediaScope;
   report.dataset.testMode = String(testMode);
   report.dataset.primaryReport = String(isPrimaryReport(hash));
   const primaryTab = primaryReportRoutes.get(hash);
   if (primaryTab && primaryTab !== activeCampaignTab()) showCampaignTab(primaryTab, { load: false, persist: false });
+  report.querySelectorAll('.report-tabs [data-report-tab]').forEach(button => {
+    const mediaTab = button.dataset.reportTab === 'media';
+    button.hidden = Boolean(dailyBrand) && !mediaTab;
+    if (mediaTab) button.textContent = dailyBrand ? `${dailyBrand} 데일리리포트` : '매체 데이터';
+  });
+  report.querySelector('.media-report-header').hidden = Boolean(dailyBrand);
+  updateDailyBoard(hash);
   document.querySelectorAll('[data-report-cpo]').forEach(header => { header.hidden = testMode; });
   document.querySelector('#media-performance-business-header').hidden = !testMode;
   document.querySelector('#media-performance-attribute-group').colSpan = testMode ? 5 : 4;
@@ -1070,11 +1476,12 @@ function showReportView(hash = window.location.hash) {
   document.querySelectorAll('[data-report-purchase-group]').forEach(header => { header.colSpan = testMode ? testPurchaseColumns.length : purchaseColumns.length; });
   document.querySelector('#test-report-data-label').hidden = !testMode;
   document.querySelector('#campaign-report-data-label').hidden = testMode;
-  document.querySelector('#campaign-report-title').textContent = testMode ? '테스트 리포트' : '캠페인 성과 리포트';
+  document.querySelector('#campaign-report-title').textContent = testMode ? '테스트 리포트' : '캠페인 개요';
   const salesRule = 'SALES에는 다른 캠페인으로 분류되지 않은 실적을 집계합니다.';
   document.querySelector('#campaign-summary-description').textContent = testMode ? salesRule : '–는 원본 시트에 조회값이 없는 지표입니다.';
   document.querySelector('#campaign-media-description').textContent = testMode ? `–는 원본 데이터 미수집을 뜻합니다. ${salesRule}` : '매체별 성과를 요약·주차·일자 기준으로 확인합니다.';
-  if (changedSource) {
+  if (changedSource || changedMediaScope) {
+    mediaReportPeriodMode = null;
     ++campaignMetricRequestId;
     ++campaignMediaTableRequestId;
     latestWeeklyGaRows = [];
@@ -1092,7 +1499,7 @@ function showReportView(hash = window.location.hash) {
     renderDailyMediaPerformance([]);
     if (mediaDetailDialog.open) mediaDetailDialog.close();
   }
-  const mediaProductMode = hash === '#media-product-report';
+  const mediaProductMode = isMediaProductReport(hash);
   const gaReportMode = hash === '#ga-report';
   document.querySelector('#overview-view').hidden = campaignMode || mediaProductMode || gaReportMode;
   document.querySelector('#media-product-report').hidden = !mediaProductMode;
@@ -1105,14 +1512,21 @@ function showReportView(hash = window.location.hash) {
   pageHeader.classList.toggle('campaign-period-header', campaignMode);
   pageHeader.classList.toggle('campaign-overview-header', campaignMode && !testMode);
   positionCampaignFilters(campaignMode && !testMode);
-  document.querySelectorAll('.sidebar nav a').forEach(link => link.classList.toggle('active', link.hash === (hash || '#overview')));
+  const activeRoute = hash || '#overview';
+  document.querySelectorAll('.sidebar nav a').forEach(link => link.classList.toggle('active', link.hash === activeRoute));
   if (hash === '#overview' || (!hash && changedSource)) render();
   if (mediaProductMode) renderMediaProductReport();
   if (gaReportMode) renderGaReport();
   if (campaignMode) {
     if (campaignOptionsMode !== campaignOptionsKey()) loadCampaignOptions();
-    else if (testMode) renderCampaignReport();
-    else refreshCampaignTabData();
+    else {
+      if (changedBusinessOptions && !testMode) {
+        setCampaignChoices(selectedCampaign);
+        updateCampaignDrilldown('business');
+      } else syncSelectedCampaignPeriod();
+      if (testMode) renderCampaignReport();
+      else refreshCampaignTabData();
+    }
     window.requestAnimationFrame(updateCampaignStickyOffsets);
   }
 }
@@ -1150,7 +1564,7 @@ function showCampaignTab(tab, { load = true, persist = true } = {}) {
     panel.dataset.campaign = selectedCampaign;
   });
   if (load && (!summary || !isTestReport())) refreshCampaignTabData(tab);
-  if (persist) saveCampaignReportState({ tab });
+  if (persist) saveCampaignReportTab(tab);
 }
 
 function refreshCampaignTabData(tab = activeCampaignTab()) {
@@ -1214,10 +1628,166 @@ let campaignCreativeRequestId = 0;
 const creativeKstDate = new Intl.DateTimeFormat('en-CA', { dateStyle: 'short', timeZone: 'Asia/Seoul' });
 
 let creativePerformanceRequestId = 0;
+let creativePerformanceRows = [];
+let creativePerformanceSort = { key: 'cost', direction: 'desc' };
+const creativePerformanceMetrics = [...mediaColumns, ...testPurchaseColumns, ...gaConversionColumns];
+const creativePerformanceBody = document.querySelector('#campaign-creative-performance-body');
+const creativePerformanceHeader = creativePerformanceBody.closest('table').tHead.rows[1];
+
+creativePerformanceHeader.insertAdjacentHTML('beforeend', creativePerformanceMetrics.map(([key, label]) =>
+  `<th scope="col" data-sort-key="${key}"${key === 'cost' ? ' aria-sort="descending"' : ''}><button type="button" aria-label="${key.startsWith('ga') ? 'GA ' : ''}${label} 정렬">${label}</button></th>`
+).join(''));
+
+function nextReportSort(sort, key) {
+  return { key, direction: sort.key === key && sort.direction === 'desc' ? 'asc' : 'desc' };
+}
+
+const reportSortText = new Intl.Collator('ko', { numeric: true });
+
+function reportTableColumns(rows, includeCell = cell => !cell.hidden) {
+  const spans = [];
+  return [...rows].map((row, rowIndex) => {
+    const columns = spans.map(span => span?.end > rowIndex ? span.cell : undefined);
+    let column = 0;
+    for (const cell of [...row.cells].filter(includeCell)) {
+      while (columns[column]) column++;
+      for (let offset = 0; offset < cell.colSpan; offset++) {
+        columns[column] = cell;
+        spans[column] = { cell, end: rowIndex + cell.rowSpan };
+        column++;
+      }
+    }
+    return columns;
+  });
+}
+
+function reportSortValue(cell) {
+  const text = (cell?.dataset.sortValue ?? (cell?.querySelector('strong, .daily-achievement') ?? cell)?.textContent ?? '').trim();
+  if (!text || /^(?:[-–—]|N\/A)$/i.test(text)) return null;
+  const date = /^(\d{2}|\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?!\d)/.exec(text);
+  if (date) {
+    const [, year, month, day] = date;
+    return (Number(year) + (year.length === 2 ? 2000 : 0)) * 10000 + Number(month) * 100 + Number(day);
+  }
+  const numeric = text.replace(/[₩,\s]/g, '').replace(/^[−–]/, '-').replace(/(?:%p?|원|건|명|회)$/, '');
+  return /^[-+]?\d+(?:\.\d+)?$/.test(numeric) ? Number(numeric) : text;
+}
+
+function compareReportValues(a, b, direction) {
+  if (a == null || b == null) return Number(a == null) - Number(b == null);
+  const difference = typeof a === 'number' && typeof b === 'number' ? a - b : reportSortText.compare(String(a), String(b));
+  return direction === 'asc' ? difference : -difference;
+}
+
+function sortReportTableBody(body, column, direction) {
+  const rows = [...body.rows];
+  const grid = reportTableColumns(rows);
+  if (rows.some(row => [...row.cells].some(cell => cell.rowSpan > 1))) {
+    // A merged label must follow every detail row when those rows move apart.
+    rows.forEach((row, index) => {
+      const cells = [...new Set(grid[index].filter(Boolean))].map(cell => {
+        const ownCell = cell.parentElement === row ? cell : cell.cloneNode(true);
+        ownCell.rowSpan = 1;
+        return ownCell;
+      });
+      row.replaceChildren(...cells);
+    });
+  }
+  let entries = [];
+  const ordered = [];
+  const flush = () => {
+    if (!entries.length) return;
+    entries.sort(({ value: a }, { value: b }) => compareReportValues(a, b, direction));
+    ordered.push(...entries.flatMap(entry => entry.rows));
+    entries = [];
+  };
+  for (const [index, row] of rows.entries()) {
+    if (row.matches('.media-history-row') && entries.length) {
+      entries.at(-1).rows.push(row);
+    } else if (row.matches('.mkt-kpi-total, .mkt-grand-total, .media-total-row, .media-weekly-total, .daily-period-total, .media-history-row')
+      || row.querySelector('.empty-state')) {
+      flush();
+      ordered.push(row);
+    } else {
+      entries.push({ value: reportSortValue(grid[index][column]), rows: [row] });
+    }
+  }
+  flush();
+  if (ordered.some((row, index) => row !== rows[index])) body.append(...ordered);
+  for (const [index, row] of ordered.entries()) {
+    if (!row.matches('.media-result-row.media-drilldown-row')) continue;
+    const previous = ordered[index - 1];
+    row.classList.toggle('attribute-group-start', previous?.dataset.kpi !== row.dataset.kpi
+      || previous?.dataset.business !== row.dataset.business);
+  }
+}
+
+function enableReportTableSorting(table) {
+  let sort;
+  const headerKey = header => `${header.parentElement.rowIndex}:${header.cellIndex}:${header.textContent}`;
+  const headersByColumn = () => reportTableColumns(table.tHead.rows,
+    cell => !cell.hidden && getComputedStyle(cell).display !== 'none').at(-1) ?? [];
+  const refresh = () => {
+    const headers = headersByColumn();
+    for (const header of new Set(headers.filter(Boolean))) {
+      if (header.colSpan !== 1 || header.scope === 'colgroup') continue;
+      if (!header.querySelector('.report-sort-trigger')) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'report-sort-trigger';
+        button.append(...header.childNodes);
+        header.append(button);
+      }
+      if (sort?.key === headerKey(header)) header.setAttribute('aria-sort', sort.direction === 'asc' ? 'ascending' : 'descending');
+      else header.removeAttribute('aria-sort');
+    }
+    const column = sort ? headers.findIndex(header => header && headerKey(header) === sort.key) : -1;
+    if (column >= 0) [...table.tBodies].forEach(body => sortReportTableBody(body, column, sort.direction));
+    observer.takeRecords();
+  };
+  const observer = new MutationObserver(refresh);
+  observer.observe(table.tHead, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'colspan', 'rowspan'] });
+  for (const body of table.tBodies) observer.observe(body, { childList: true });
+  table.tHead.addEventListener('click', event => {
+    const header = event.target.closest('.report-sort-trigger')?.closest('th');
+    if (!header) return;
+    const key = headerKey(header);
+    sort = nextReportSort(sort ?? {}, key);
+    refresh();
+  });
+  refresh();
+}
+
+creativePerformanceHeader.addEventListener('click', event => {
+  const key = event.target.closest('th[data-sort-key] button')?.closest('th').dataset.sortKey;
+  if (!key) return;
+  creativePerformanceSort = nextReportSort(creativePerformanceSort, key);
+  renderCreativePerformanceRows();
+});
+
+function renderCreativePerformanceRows() {
+  const { key, direction } = creativePerformanceSort;
+  creativePerformanceHeader.querySelectorAll('[data-sort-key]').forEach(header => {
+    if (header.dataset.sortKey === key) header.setAttribute('aria-sort', direction === 'asc' ? 'ascending' : 'descending');
+    else header.removeAttribute('aria-sort');
+  });
+  const rows = creativePerformanceRows.toSorted((a, b) => compareReportValues(a[key], b[key], direction));
+  creativePerformanceBody.innerHTML = rows.map(row => {
+    const name = escapeHtml(row.adName || '광고이름 없음');
+    const image = row.imageUrl
+      ? `<a class="sales-creative-image" href="${escapeHtml(row.imageUrl)}" target="_blank" rel="noopener" aria-label="${name} 이미지 열기"><img src="${escapeHtml(row.imageUrl)}" alt="${name}" loading="lazy" width="34" height="46"></a>`
+      : '<span class="sales-creative-image-missing">미매칭</span>';
+    const start = escapeHtml(row.startDate);
+    const end = escapeHtml(row.endDate);
+    const period = start === end ? start : `${start}–${end}`;
+    const cells = creativePerformanceMetrics.map(([metric, , digits]) => `<td>${formatMediaValue(row[metric], digits)}</td>`).join('');
+    return `<tr><td>${image}</td><td>${escapeHtml(row.campaign)}</td><th scope="row">${name}<small>${escapeHtml(row.tab === '유튜브' ? '구글 유튜브' : row.tab)}</small></th><td>${period}</td>${cells}</tr>`;
+  }).join('');
+}
+
 async function loadCreativePerformance() {
   const requestId = ++creativePerformanceRequestId;
   const panel = document.querySelector('#campaign-creative-performance');
-  const body = document.querySelector('#campaign-creative-performance-body');
   const status = document.querySelector('#campaign-creative-status');
   const title = document.querySelector('#campaign-creative-title');
   const source = document.querySelector('#campaign-creative-source');
@@ -1228,17 +1798,19 @@ async function loadCreativePerformance() {
   if (panel.hidden) return;
   title.textContent = campaign === 'all' ? '소재별 성과' : campaign + ' 소재별 성과';
   source.hidden = true;
-  body.replaceChildren();
+  creativePerformanceRows = [];
+  creativePerformanceBody.replaceChildren();
   if (campaign === 'all') {
     status.textContent = '소재를 확인할 캠페인을 선택해 주세요.';
     return;
   }
   status.textContent = '소재 성과를 불러오는 중…';
+  const finishLoading = beginReportLoad('creative-performance', 2);
   try {
-    const params = campaignFilterParams({ includePeriod: true });
-    const response = await fetch('/api/campaign-creative-performance?' + params, { headers: { Accept: 'application/json' } });
-    const data = await readJsonResponse(response);
-    if (!response.ok) throw new Error(data.error);
+    const params = campaignFilterParams();
+    params.set('start', appliedMediaPeriod.start);
+    params.set('end', appliedMediaPeriod.end);
+    const data = await finishLoading.track(fetchReportData('/api/campaign-creative-performance?' + params, '소재 성과를 불러오지 못했습니다.'));
     if (!isCurrent()) return;
     const rows = data.rows;
     if (data.sourceUrl) {
@@ -1247,19 +1819,12 @@ async function loadCreativePerformance() {
     }
     const matched = rows.filter(row => row.imageUrl).length;
     status.textContent = rows.length ? `${rows.length}개 소재 · 이미지 연결 ${matched}개 · 메타 및 구글 유튜브 영상 실적` : data.sourceUrl ? '선택한 필터의 메타·유튜브 영상 소재 실적이 없습니다.' : '선택한 캠페인에 연결된 게재보고가 없습니다.';
-    const metrics = [...mediaColumns, ...testPurchaseColumns, ...gaConversionColumns];
-    body.innerHTML = rows.map(row => {
-      const name = escapeHtml(row.adName || '광고이름 없음');
-      const image = row.imageUrl
-        ? `<a class="sales-creative-image" href="${escapeHtml(row.imageUrl)}" target="_blank" rel="noopener" aria-label="${name} 이미지 열기"><img src="${escapeHtml(row.imageUrl)}" alt="${name}" loading="lazy" width="34" height="46"></a>`
-        : '<span class="sales-creative-image-missing">미매칭</span>';
-      const start = escapeHtml(row.startDate);
-      const end = escapeHtml(row.endDate);
-      const period = start === end ? start : `${start}–${end}`;
-      return `<tr><td>${image}</td><td>${escapeHtml(row.campaign)}</td><th scope="row">${name}<small>${escapeHtml(row.tab === '유튜브' ? '구글 유튜브' : row.tab)}</small></th><td>${period}</td>${metrics.map(([key, , digits]) => `<td>${formatMediaValue(row[key], digits)}</td>`).join('')}</tr>`;
-    }).join('');
+    creativePerformanceRows = rows;
+    renderCreativePerformanceRows();
   } catch (error) {
     if (isCurrent()) status.textContent = error.message || '소재 성과를 불러오지 못했습니다.';
+  } finally {
+    finishLoading();
   }
 }
 
@@ -1284,6 +1849,7 @@ async function loadCampaignCreatives() {
   }
   creativeLabelHistory = [];
   library.innerHTML = '<p class="empty-state">등록 소재를 불러오는 중…</p>';
+  const finishLoading = beginReportLoad('creative-library');
   try {
     const response = await fetch(`/api/campaign-creatives?${new URLSearchParams({ campaign })}`, { headers: { Accept: 'application/json' } });
     const result = await readJsonResponse(response);
@@ -1321,6 +1887,8 @@ async function loadCampaignCreatives() {
     currentCampaignCreatives = [];
     count.textContent = '조회 실패';
     library.innerHTML = `<p class="empty-state">${escapeHtml(error.message)}</p>`;
+  } finally {
+    finishLoading();
   }
 }
 
@@ -1486,13 +2054,27 @@ async function loadCampaignMediaMix() {
   const requestId = ++campaignMixRequestId;
   head.innerHTML = '';
   body.innerHTML = '<tr><td class="empty-state">미디어믹스를 불러오는 중…</td></tr>';
+  const campaignPeriod = appliedMediaPeriod?.preset === 'campaign' ? appliedMediaPeriod : null;
+  const finishLoading = beginReportLoad('media-mix');
   try {
     const response = await fetch(`/api/campaign-media-mix?${campaignFilterParams()}`, { headers: { Accept: 'application/json' } });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || '미디어믹스를 불러오지 못했습니다.');
     if (requestId !== campaignMixRequestId) return;
     const headers = result.headers ?? [];
-    const rows = result.rows ?? [];
+    let rows = result.rows ?? [];
+    if (campaignPeriod) {
+      const startColumn = headers.indexOf('시작 일');
+      const endColumn = headers.indexOf('종료 일');
+      rows = rows.filter(row => {
+        const start = getOperationDate(row[startColumn], campaignPeriod.end);
+        const end = getOperationDate(row[endColumn], start ?? campaignPeriod.end);
+        const operationEnd = start && end && end < start
+          ? getOperationDate(row[endColumn], `${Number(start.slice(0, 4)) + 1}${start.slice(4)}`)
+          : end;
+        return (!start || start <= campaignPeriod.end) && (!operationEnd || operationEnd >= campaignPeriod.start);
+      });
+    }
     const kpiIndex = headers.indexOf('KPI');
     const kpiClass = value => ({ '도달': 'reach', '조회': 'view', '트래픽': 'traffic', '전환': 'conversion' })[value] ?? 'other';
     const mergeHeaders = ['사업부', 'KPI', 'Media - AD Type', '소재', 'Type'];
@@ -1523,19 +2105,27 @@ async function loadCampaignMediaMix() {
   } catch (error) {
     if (requestId !== campaignMixRequestId) return;
     body.innerHTML = `<tr><td class="empty-state">${escapeHtml(error.message)}</td></tr>`;
+  } finally {
+    finishLoading();
   }
 }
 
 let campaignOptionsRequestId = 0;
 let campaignOptionsMode;
+let selectedCampaign = 'all';
+
+function campaignChoicesFor(business) {
+  if (isTestReport() || business === 'all') return campaignList;
+  const available = new Set(campaignFilterRows.filter(row => row.business === business).map(row => row.campaign));
+  return campaignList.filter(campaign => available.has(campaign));
+}
 
 function setCampaignChoices(selected) {
   const select = document.querySelector('#campaign-select');
-  const business = document.querySelector('#campaign-business').value;
-  const available = new Set(campaignFilterRows.filter(row => row.business === business).map(row => row.campaign));
-  const campaigns = isTestReport() || business === 'all' ? campaignList : campaignList.filter(campaign => available.has(campaign));
+  const campaigns = campaignChoicesFor(document.querySelector('#campaign-business').value);
   select.replaceChildren(new Option('전체 캠페인', 'all'), ...campaigns.map(campaign => new Option(campaign, campaign)));
-  select.value = campaigns.includes(selected) ? selected : 'all';
+  selectedCampaign = campaigns.includes(selected) ? selected : 'all';
+  select.value = selectedCampaign;
 }
 
 async function loadCampaignOptions() {
@@ -1545,11 +2135,13 @@ async function loadCampaignOptions() {
   const testMode = isTestReport();
   const optionsKey = campaignOptionsKey();
   const select = document.querySelector('#campaign-select');
-  const savedCampaign = savedCampaignReportState.campaign === '히마 WSP' ? 'Hima WSP' : savedCampaignReportState.campaign;
   const stillActive = () => requestId === campaignOptionsRequestId && isCampaignReport() && optionsKey === campaignOptionsKey();
   campaignOptionsMode = undefined;
   select.disabled = true;
-  select.innerHTML = '<option value="all">캠페인 불러오는 중…</option>';
+  document.querySelector('#selected-campaign-period').disabled = true;
+  select.setAttribute('aria-busy', 'true');
+  select.replaceChildren(new Option(selectedCampaign === 'all' ? '전체 캠페인' : selectedCampaign, selectedCampaign));
+  const finishLoading = beginReportLoad('campaign-options');
   try {
     const endpoint = testMode ? '/api/test-report-campaigns' : '/api/campaigns?' + new URLSearchParams({ brand: campaignBrand() });
     const response = await fetch(endpoint, { headers: { Accept: 'application/json' } });
@@ -1562,9 +2154,10 @@ async function loadCampaignOptions() {
     campaignList = result.campaigns;
     campaignFilterRows = result.filterRows ?? [];
     legacyCampaignMediaOptions = result.mediaAdTypes ?? [];
-    setCampaignChoices(savedCampaign);
+    setCampaignChoices(selectedCampaign);
     campaignOptionsMode = optionsKey;
     updateCampaignDrilldown('campaign');
+    if (dailyReportBrands.has(window.location.hash)) updateDailyBoard();
     showCampaignTab(document.querySelector('[data-report-tab].active')?.dataset.reportTab || 'summary');
   } catch (error) {
     if (!stillActive()) return;
@@ -1575,6 +2168,9 @@ async function loadCampaignOptions() {
       renderCampaignReport();
       if (document.querySelector('[data-report-tab="media"]').classList.contains('active')) loadCampaignMediaTable();
     }
+  } finally {
+    if (requestId === campaignOptionsRequestId) select.removeAttribute('aria-busy');
+    finishLoading();
   }
 }
 
@@ -1636,44 +2232,26 @@ const startDate = document.querySelector('#start-date');
 const endDate = document.querySelector('#end-date');
 const periodSummary = document.querySelector('#period-summary');
 const periodDates = document.querySelector('#period-dates');
-const comparisonPeriodTrigger = document.querySelector('#comparison-period-trigger');
-const comparisonPeriodPicker = document.querySelector('#comparison-period-picker');
-const comparisonStartDate = document.querySelector('#comparison-start-date');
-const comparisonEndDate = document.querySelector('#comparison-end-date');
-const comparisonPeriodSummary = document.querySelector('#comparison-period-summary');
-const comparisonPeriodDates = document.querySelector('#comparison-period-dates');
 const campaignCompareStart = document.querySelector('#campaign-comparison-start');
 const campaignCompareEnd = document.querySelector('#campaign-comparison-end');
 const campaignPeriodError = document.querySelector('#campaign-period-error');
 const campaignReportStateKey = 'marketing-dashboard:campaign-report-state';
-const readCampaignReportState = () => {
-  try { return JSON.parse(window.localStorage.getItem(campaignReportStateKey)) ?? {}; }
-  catch { return {}; }
+const readCampaignReportTab = () => {
+  try { return JSON.parse(window.localStorage.getItem(campaignReportStateKey))?.tab; }
+  catch { return undefined; }
 };
-const savedCampaignReportState = readCampaignReportState();
+const saveCampaignReportTab = tab => {
+  try { window.localStorage.setItem(campaignReportStateKey, JSON.stringify({ tab })); } catch {}
+};
 const campaignBrandSelect = document.querySelector('#campaign-brand');
-if (['BY', 'BK'].includes(savedCampaignReportState.brand)) campaignBrandSelect.value = savedCampaignReportState.brand;
-const saveCampaignReportState = overrides => {
-  const campaignSelect = document.querySelector('#campaign-select');
-  const state = {
-    campaign: campaignSelect && !campaignSelect.disabled ? campaignSelect.value : savedCampaignReportState.campaign || 'all',
-    brand: campaignBrandSelect.value,
-    startDate: startDate?.value || savedCampaignReportState.startDate || '',
-    endDate: endDate?.value || savedCampaignReportState.endDate || '',
-    preset: selectedPreset,
-    comparisonStartDate: campaignCompareStart.value,
-    comparisonEndDate: campaignCompareEnd.value,
-    customComparison: customCampaignComparison,
-    tab: document.querySelector('[data-report-tab].active')?.dataset.reportTab || savedCampaignReportState.tab || 'summary',
-    ...overrides,
-  };
-  try { window.localStorage.setItem(campaignReportStateKey, JSON.stringify(state)); } catch {}
-  Object.assign(savedCampaignReportState, state);
-};
-let selectedPreset = ['yesterday', '7', '30', '90', 'this-month', 'last-month', 'custom'].includes(savedCampaignReportState.preset) ? savedCampaignReportState.preset : '7';
-let selectedComparisonPreset = 'previous-weekday';
+let selectedPreset = 'yesterday';
 let customCampaignComparison = false;
 let campaignPeriodDraft;
+const campaignPeriodPreset = document.querySelector('#selected-campaign-period');
+const periodLabels = {
+  yesterday: '어제', 7: '지난 7일', 30: '지난 30일', 90: '지난 90일',
+  'this-month': '이번 달', 'last-month': '지난 달', campaign: '선택 캠페인', custom: '선택 기간',
+};
 
 const toInputDate = date => {
   const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
@@ -1681,9 +2259,18 @@ const toInputDate = date => {
 };
 const addDays = (date, amount) => new Date(date.getFullYear(), date.getMonth(), date.getDate() + amount);
 const formatDate = value => new Intl.DateTimeFormat('ko-KR', { month: '2-digit', day: '2-digit' }).format(new Date(`${value}T00:00:00`));
+const kstDateFormatter = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'Asia/Seoul', year: 'numeric', month: 'numeric', day: 'numeric',
+});
+
+function getKoreanToday() {
+  const parts = kstDateFormatter.formatToParts(new Date());
+  const { year, month, day } = Object.fromEntries(parts.map(({ type, value }) => [type, Number(value)]));
+  return new Date(year, month - 1, day);
+}
 
 function setDateRange(preset) {
-  const today = new Date();
+  const today = getKoreanToday();
   const yesterday = addDays(today, -1);
   let start = yesterday;
   let end = yesterday;
@@ -1692,6 +2279,52 @@ function setDateRange(preset) {
   if (preset === 'last-month') { start = new Date(today.getFullYear(), today.getMonth() - 1, 1); end = new Date(today.getFullYear(), today.getMonth(), 0); }
   startDate.value = toInputDate(start);
   endDate.value = toInputDate(end);
+}
+
+function selectedCampaignDateRange() {
+  const campaign = document.querySelector('#campaign-select');
+  if (campaign.disabled) return null;
+  return getSelectedCampaignPeriod(campaignFilterRows, {
+    campaign: campaign.value,
+    business: document.querySelector('#campaign-business').value,
+    yesterday: toInputDate(addDays(getKoreanToday(), -1)),
+  });
+}
+
+function setPeriodInputs({ start, end }) {
+  startDate.value = start;
+  endDate.value = end;
+}
+
+function updatePeriodLabel() {
+  periodSummary.textContent = periodLabels[selectedPreset];
+  periodDates.textContent = `${formatDate(startDate.value)} – ${formatDate(endDate.value)}`;
+  document.querySelectorAll('[data-period]').forEach(button => button.classList.toggle('active', button.dataset.period === selectedPreset));
+}
+
+function rememberCampaignPeriod() {
+  appliedMediaPeriod = { start: startDate.value, end: endDate.value, preset: selectedPreset };
+  if (validDateRange(campaignCompareStart.value, campaignCompareEnd.value)) {
+    appliedCampaignComparison = { start: campaignCompareStart.value, end: campaignCompareEnd.value };
+  }
+  mediaReportPeriodMode = null;
+}
+
+function syncSelectedCampaignPeriod() {
+  if (campaignPeriodDraft) closePeriodPicker();
+  const range = selectedCampaignDateRange();
+  campaignPeriodPreset.disabled = !range;
+  if (selectedPreset !== 'campaign') return;
+  if (!range) {
+    selectedPreset = 'yesterday';
+    setDateRange(selectedPreset);
+  } else {
+    if (appliedMediaPeriod?.start === range.start && appliedMediaPeriod.end === range.end) return;
+    setPeriodInputs(range);
+  }
+  updateCampaignComparisonDefault();
+  rememberCampaignPeriod();
+  updatePeriodLabel();
 }
 
 function closePeriodPicker() {
@@ -1703,18 +2336,6 @@ function closePeriodPicker() {
     campaignPeriodDraft = undefined;
     document.querySelectorAll('[data-period]').forEach(button => button.classList.toggle('active', button.dataset.period === selectedPreset));
   }
-}
-
-function closeComparisonPeriodPicker() {
-  comparisonPeriodPicker.hidden = true;
-  comparisonPeriodTrigger.setAttribute('aria-expanded', 'false');
-}
-
-function setComparisonDateRange(preset = selectedComparisonPreset) {
-  if (!startDate.value || !endDate.value || preset === 'custom') return;
-  const range = getComparisonDateRange(startDate.value, endDate.value, preset);
-  comparisonStartDate.value = range.start;
-  comparisonEndDate.value = range.end;
 }
 
 function validDateRange(start, end) {
@@ -1746,16 +2367,11 @@ async function renderMediaProductReport() {
   const tableBody = document.querySelector('#media-product-table-body');
   kpis.innerHTML = '<p class="empty-state">성과 데이터를 불러오는 중…</p>';
   ranking.innerHTML = '<p class="empty-state">데이터를 불러오는 중…</p>';
-  tableBody.innerHTML = '<tr><td colspan="15" class="empty-state">데이터를 불러오는 중…</td></tr>';
+  tableBody.innerHTML = '<tr><td colspan="14" class="empty-state">데이터를 불러오는 중…</td></tr>';
   const query = (start, end) => new URLSearchParams({ business: activeMediaProductBusiness, start, end });
+  const finishLoading = beginReportLoad('media-product', 2);
   try {
-    const [currentResponse, comparisonResponse] = await Promise.all([
-      fetch(`/api/media-product-report?${query(startDate.value, endDate.value)}`, { headers: { Accept: 'application/json' } }),
-      fetch(`/api/media-product-report?${query(comparisonStartDate.value, comparisonEndDate.value)}`, { headers: { Accept: 'application/json' } }),
-    ]);
-    const [currentData, comparisonData] = await Promise.all([readJsonResponse(currentResponse), readJsonResponse(comparisonResponse)]);
-    if (!currentResponse.ok) throw new Error(currentData.error || '현재 기간 데이터를 불러오지 못했습니다.');
-    if (!comparisonResponse.ok) throw new Error(comparisonData.error || '비교 기간 데이터를 불러오지 못했습니다.');
+    const currentData = await finishLoading.track(fetchReportData(`/api/media-product-report?${query(startDate.value, endDate.value)}`, '현재 기간 데이터를 불러오지 못했습니다.'));
     if (requestId !== mediaProductRequestId) return;
     const mediaMatches = media => activeMediaProductMedia === 'all'
       || (activeMediaProductMedia === 'naver-sa' && media === '네이버 SA')
@@ -1766,22 +2382,13 @@ async function renderMediaProductReport() {
     const metricsForPeriod = ({ rows, gaDaily }) => calculateMediaProductMetrics([...rows, ...gaDaily]
       .filter(row => mediaMatches(row.media)).reduce(addMediaTotals, { ...blankMediaTotals }));
     const totalMetrics = metricsForPeriod(currentData);
-    const comparisonMetrics = metricsForPeriod(comparisonData);
     const kpiDefinitions = [
       ['impressions', '노출수'], ['clicks', '클릭수'], ['views', '조회수'], ['cost', '비용'],
       ['purchases', '구매(GA)'], ['revenue', '매출액(GA)'], ['cpm', 'CPM'], ['ctr', 'CTR'],
       ['cpv', 'CPV'], ['cvr', '구매전환율(GA)'], ['cpo', 'CPO'], ['roas', 'ROAS'],
     ];
     const formatKpi = (key, value) => formatMediaValue(value, ['ctr', 'cvr', 'roas'].includes(key) ? (key === 'roas' ? 0 : 2) : undefined);
-    const comparisonGap = key => {
-      const current = Number(totalMetrics[key]) || 0;
-      const comparison = Number(comparisonMetrics[key]) || 0;
-      if (totalMetrics[key] == null || !comparison) return '<small class="actual-data"><b>–</b> 비교 기간 대비</small>';
-      const rate = (current - comparison) / comparison * 100;
-      const positive = rate >= 0;
-      return `<small class="${positive ? 'positive' : 'negative'}"><b>${positive ? '▲' : '▼'} ${Math.abs(rate).toFixed(1)}%</b> 비교 기간 대비</small>`;
-    };
-    kpis.innerHTML = kpiDefinitions.map(([key, label]) => `<article class="campaign-kpi ${key === 'roas' ? 'accent' : ''}"><span>${label}</span><strong>${formatKpi(key, totalMetrics[key])}</strong><div class="kpi-progress">${comparisonGap(key)}</div></article>`).join('');
+    kpis.innerHTML = kpiDefinitions.map(([key, label]) => `<article class="campaign-kpi ${key === 'roas' ? 'accent' : ''}"><span>${label}</span><strong>${formatKpi(key, totalMetrics[key])}</strong></article>`).join('');
 
     const dailyMap = new Map();
     [...currentData.daily, ...currentData.gaDaily].filter(row => mediaMatches(row.media)).forEach(row => {
@@ -1806,29 +2413,23 @@ async function renderMediaProductReport() {
       </svg>`;
     }
 
-    const comparisonDailyMap = new Map();
-    comparisonData.daily.filter(row => mediaMatches(row.media)).forEach(row => {
-      if (!comparisonDailyMap.has(row.date)) comparisonDailyMap.set(row.date, { date: row.date, cost: 0 });
-      comparisonDailyMap.get(row.date).cost += row.cost;
-    });
-    const dateOffset = Date.parse(comparisonStartDate.value) - Date.parse(startDate.value);
-    const gap = row => {
-      const previousDate = new Date(Date.parse(row.date) + dateOffset).toISOString().slice(0, 10);
-      const previous = comparisonDailyMap.get(previousDate)?.cost ?? 0;
-      if (!previous) return '<span class="report-gap neutral">–</span>';
-      const rate = (row.cost - previous) / previous * 100;
-      return `<span class="report-gap ${rate >= 0 ? 'up' : 'down'}">${rate >= 0 ? '▲' : '▼'} ${Math.abs(rate).toFixed(1)}%</span>`;
-    };
-    tableBody.innerHTML = dailyRows.length ? dailyRows.map(daily => {
-      const row = calculateMediaProductMetrics(daily);
-      return `<tr><td><strong>${escapeHtml(row.date)}</strong></td>${['cost', 'impressions', 'clicks', 'views', 'cpm', 'cpc', 'cpv', 'ctr', 'purchases', 'revenue', 'cpo', 'cvr', 'roas'].map(key => `<td>${formatKpi(key, row[key])}</td>`).join('')}<td>${gap(row)}</td></tr>`;
-    }).join('') : '<tr><td colspan="15" class="empty-state">선택 기간의 데이터가 없습니다.</td></tr>';
+    const dailyKeys = ['cost', 'impressions', 'clicks', 'views', 'cpm', 'cpc', 'cpv', 'ctr', 'purchases', 'revenue', 'cpo', 'cvr', 'roas'];
+    const dailyCells = row => dailyKeys.map(key => `<td>${formatKpi(key, row[key])}</td>`).join('');
+    tableBody.innerHTML = dailyRows.length ? dailyRows.map(row =>
+      `<tr><td><strong>${escapeHtml(row.date)}</strong></td>${dailyCells(calculateMediaProductMetrics(row))}</tr>`
+    ).join('') : '<tr><td colspan="14" class="empty-state">선택 기간의 데이터가 없습니다.</td></tr>';
+    if (dailyRows.length) {
+      const dailyTotal = calculateMediaProductMetrics(dailyRows.reduce(addMediaTotals, { ...blankMediaTotals }));
+      prependDailyTotal(tableBody, dailyCells(dailyTotal));
+    }
   } catch (error) {
     if (requestId !== mediaProductRequestId) return;
     const message = escapeHtml(error.message);
     kpis.innerHTML = `<p class="empty-state">${message}</p>`;
     ranking.innerHTML = '<p class="empty-state">실제 데이터를 불러오지 못했습니다.</p>';
-    tableBody.innerHTML = '<tr><td colspan="15" class="empty-state">실제 데이터를 불러오지 못했습니다.</td></tr>';
+    tableBody.innerHTML = '<tr><td colspan="14" class="empty-state">실제 데이터를 불러오지 못했습니다.</td></tr>';
+  } finally {
+    finishLoading();
   }
 }
 
@@ -1843,18 +2444,13 @@ async function renderGaReport() {
   tableBody.innerHTML = '<tr><td colspan="9" class="empty-state">데이터를 불러오는 중…</td></tr>';
   detailTableBody.innerHTML = '<tr><td colspan="10" class="empty-state">데이터를 불러오는 중…</td></tr>';
   const query = (start, end) => new URLSearchParams({ business: activeGaBusiness, revenueSource: 'ga4', start, end });
+  const finishLoading = beginReportLoad('ga-report', 4);
   try {
-    const [currentResponse, comparisonResponse, campaignResponse, detailResponse] = await Promise.all([
-      fetch(`/api/overview-metrics?${query(startDate.value, endDate.value)}`, { headers: { Accept: 'application/json' } }),
-      fetch(`/api/overview-metrics?${query(comparisonStartDate.value, comparisonEndDate.value)}`, { headers: { Accept: 'application/json' } }),
-      fetch(`/api/ga-purchase-campaigns?${query(startDate.value, endDate.value)}`, { headers: { Accept: 'application/json' } }),
-      fetch(`/api/ga-detail?${query(startDate.value, endDate.value)}`, { headers: { Accept: 'application/json' } }),
+    const [currentData, campaignData, detailData] = await Promise.all([
+      finishLoading.track(fetchReportData(`/api/overview-metrics?${query(startDate.value, endDate.value)}`, '현재 기간 GA 데이터를 불러오지 못했습니다.')),
+      finishLoading.track(fetchReportData(`/api/ga-purchase-campaigns?${query(startDate.value, endDate.value)}`, '세션 캠페인 데이터를 불러오지 못했습니다.')),
+      finishLoading.track(fetchReportData(`/api/ga-detail?${query(startDate.value, endDate.value)}`, 'GA 상세 데이터를 불러오지 못했습니다.')),
     ]);
-    const [currentData, comparisonData, campaignData, detailData] = await Promise.all([readJsonResponse(currentResponse), readJsonResponse(comparisonResponse), readJsonResponse(campaignResponse), readJsonResponse(detailResponse)]);
-    if (!currentResponse.ok) throw new Error(currentData.error || '현재 기간 GA 데이터를 불러오지 못했습니다.');
-    if (!comparisonResponse.ok) throw new Error(comparisonData.error || '비교 기간 GA 데이터를 불러오지 못했습니다.');
-    if (!campaignResponse.ok) throw new Error(campaignData.error || '세션 캠페인 데이터를 불러오지 못했습니다.');
-    if (!detailResponse.ok) throw new Error(detailData.error || 'GA 상세 데이터를 불러오지 못했습니다.');
     if (requestId !== gaReportRequestId) return;
     const metrics = {
       sessions: currentData.metrics.sessions, users: currentData.metrics.users, carts: currentData.metrics.carts, purchases: currentData.metrics.conversions, revenue: currentData.metrics.revenue,
@@ -1863,15 +2459,8 @@ async function renderGaReport() {
       avgDuration: currentData.metrics.avgDuration, newUserShare: currentData.metrics.newUserShare,
       averageOrderValue: currentData.metrics.conversions ? currentData.metrics.revenue / currentData.metrics.conversions : 0,
     };
-    const previous = {
-      sessions: comparisonData.metrics.sessions, users: comparisonData.metrics.users, carts: comparisonData.metrics.carts, purchases: comparisonData.metrics.conversions, revenue: comparisonData.metrics.revenue,
-      cartRate: comparisonData.metrics.sessions ? comparisonData.metrics.carts / comparisonData.metrics.sessions * 100 : 0,
-      conversionRate: comparisonData.metrics.sessions ? comparisonData.metrics.conversions / comparisonData.metrics.sessions * 100 : 0,
-      avgDuration: comparisonData.metrics.avgDuration, newUserShare: comparisonData.metrics.newUserShare,
-      averageOrderValue: comparisonData.metrics.conversions ? comparisonData.metrics.revenue / comparisonData.metrics.conversions : 0,
-    };
     const definitions = [
-      ['sessions','세션 수'],['users','총 사용자'],['purchases','구매 수'],['carts','장바구니 추가'],['revenue','총수익'],
+      ['sessions','세션 수'],['users','총 사용자'],['purchases','구매'],['carts','장바구니 추가'],['revenue','매출'],
       ['avgDuration','평균 세션 시간'],['newUserShare','새 사용자 비중'],['conversionRate','구매 전환율'],['cartRate','장바구니 전환율'],['averageOrderValue','객단가'],
     ];
     const format = (key, value) => {
@@ -1879,12 +2468,7 @@ async function renderGaReport() {
       if (key === 'avgDuration') { const seconds = Math.round(value); return `${Math.floor(seconds / 60)}분 ${String(seconds % 60).padStart(2, '0')}초`; }
       return number.format(Math.round(value));
     };
-    const gap = key => {
-      if (!previous[key]) return '<small class="actual-data"><b>–</b> 비교 기간 대비</small>';
-      const rate = (metrics[key] - previous[key]) / previous[key] * 100;
-      return `<small class="${rate >= 0 ? 'positive' : 'negative'}"><b>${rate >= 0 ? '▲' : '▼'} ${Math.abs(rate).toFixed(1)}%</b> 비교 기간 대비</small>`;
-    };
-    kpis.innerHTML = definitions.map(([key,label]) => `<button type="button" class="campaign-kpi ga-kpi-select${selectedGaTrendMetrics.includes(key) ? ' selected' : ''}" data-ga-metric="${key}" aria-pressed="${selectedGaTrendMetrics.includes(key)}"><span>${label}</span><strong>${format(key, metrics[key])}</strong><div class="kpi-progress">${gap(key)}</div></button>`).join('');
+    kpis.innerHTML = definitions.map(([key,label]) => `<button type="button" class="campaign-kpi ga-kpi-select${selectedGaTrendMetrics.includes(key) ? ' selected' : ''}" data-ga-metric="${key}" aria-pressed="${selectedGaTrendMetrics.includes(key)}"><span>${label}</span><strong>${format(key, metrics[key])}</strong></button>`).join('');
 
     const rows = currentData.trend;
     const dailyValue = (row, key) => {
@@ -1932,12 +2516,16 @@ async function renderGaReport() {
     renderTrend();
     const maxPurchases = Math.max(...campaignData.campaigns.map(row => row.purchases), 1);
     campaignRanking.innerHTML = campaignData.campaigns.length ? campaignData.campaigns.map((row,index)=>`<div class="ga-purchase-campaign-row"><span>${String(index+1).padStart(2,'0')}</span><div><strong title="${escapeHtml(row.campaign)}">${escapeHtml(row.campaign)}</strong><i><b style="width:${row.purchases/maxPurchases*100}%"></b></i></div><b>${number.format(row.purchases)}건</b></div>`).join('') : '<p class="empty-state">선택 기간의 구매 캠페인이 없습니다.</p>';
-    tableBody.innerHTML = rows.length ? rows.map(row => {
-      const conversionRate = row.sessions ? row.conversions / row.sessions * 100 : 0;
-      const cartRate = row.sessions ? row.carts / row.sessions * 100 : 0;
-      const revenuePerSession = row.sessions ? row.revenue / row.sessions : 0;
-      return `<tr><td><strong>${escapeHtml(row.date)}</strong></td><td>${number.format(row.sessions)}</td><td>${number.format(row.users)}</td><td>${number.format(row.carts)}</td><td>${cartRate.toFixed(2)}%</td><td>${number.format(row.conversions)}</td><td>${number.format(Math.round(row.revenue))}</td><td>${conversionRate.toFixed(2)}%</td><td>${number.format(Math.round(revenuePerSession))}</td></tr>`;
-    }).join('') : '<tr><td colspan="9" class="empty-state">선택 기간의 데이터가 없습니다.</td></tr>';
+    const dailyGaCells = ({ sessions, users, carts, conversions, revenue }) => {
+      const conversionRate = sessions ? conversions / sessions * 100 : 0;
+      const cartRate = sessions ? carts / sessions * 100 : 0;
+      const revenuePerSession = sessions ? revenue / sessions : 0;
+      return `<td>${number.format(sessions)}</td><td>${number.format(users)}</td><td>${number.format(carts)}</td><td>${cartRate.toFixed(2)}%</td><td>${number.format(conversions)}</td><td>${number.format(Math.round(revenue))}</td><td>${conversionRate.toFixed(2)}%</td><td>${number.format(Math.round(revenuePerSession))}</td>`;
+    };
+    tableBody.innerHTML = rows.length ? rows.map(row =>
+      `<tr><td><strong>${escapeHtml(row.date)}</strong></td>${dailyGaCells(row)}</tr>`
+    ).join('') : '<tr><td colspan="9" class="empty-state">선택 기간의 데이터가 없습니다.</td></tr>';
+    if (rows.length) prependDailyTotal(tableBody, dailyGaCells(currentData.metrics));
     detailTableBody.innerHTML = detailData.rows.length ? detailData.rows.map(row => {
       const cartRate = row.sessions ? row.carts / row.sessions * 100 : 0;
       const conversionRate = row.sessions ? row.purchases / row.sessions * 100 : 0;
@@ -1950,20 +2538,30 @@ async function renderGaReport() {
     chart.innerHTML = campaignRanking.innerHTML = '<p class="empty-state">실제 GA 데이터를 불러오지 못했습니다.</p>';
     tableBody.innerHTML = '<tr><td colspan="9" class="empty-state">실제 GA 데이터를 불러오지 못했습니다.</td></tr>';
     detailTableBody.innerHTML = '<tr><td colspan="10" class="empty-state">실제 GA 상세 데이터를 불러오지 못했습니다.</td></tr>';
+  } finally {
+    finishLoading();
   }
 }
 
-function updateComparisonPeriodLabel() {
-  const labels = { previous: '직전 동일 기간', 'previous-weekday': '전주 동요일', 'previous-month-weekday': '전월 동요일', 'last-year': '전년 동일 기간', custom: '선택 기간' };
-  comparisonPeriodSummary.textContent = labels[selectedComparisonPreset];
-  comparisonPeriodDates.textContent = `${formatDate(comparisonStartDate.value)} – ${formatDate(comparisonEndDate.value)}`;
-  document.querySelectorAll('[data-comparison-period]').forEach(button => button.classList.toggle('active', button.dataset.comparisonPeriod === selectedComparisonPreset));
-}
-
 function applyPeriod() {
+  if (selectedPreset === 'campaign') {
+    const range = selectedCampaignDateRange();
+    if (!range) {
+      campaignPeriodError.textContent = '시작일을 확인할 수 있는 캠페인을 선택해 주세요.';
+      campaignPeriodError.hidden = false;
+      return;
+    }
+    setPeriodInputs(range);
+  }
   updateCampaignComparisonDefault();
+  const currentValid = validDateRange(startDate.value, endDate.value);
+  const mediaTab = isCampaignReport() && activeCampaignTab() === 'media';
+  if (mediaTab && !currentValid) {
+    campaignPeriodError.textContent = '조회 기간의 시작일과 종료일을 확인해 주세요.';
+    campaignPeriodError.hidden = false;
+    return;
+  }
   if (!document.querySelector('#campaign-comparison-period').hidden) {
-    const currentValid = validDateRange(startDate.value, endDate.value);
     const comparisonValid = validDateRange(campaignCompareStart.value, campaignCompareEnd.value);
     if (!currentValid || !comparisonValid) {
       campaignPeriodError.textContent = currentValid ? '비교 기간의 시작일과 종료일을 확인해 주세요.' : '조회 기간의 시작일과 종료일을 확인해 주세요.';
@@ -1971,37 +2569,40 @@ function applyPeriod() {
       return;
     }
   }
+  if (currentValid) {
+    rememberCampaignPeriod();
+    if (mediaTab && dailyReportBrands.has(window.location.hash)) updateDailyBoard();
+  }
   campaignPeriodDraft = undefined;
-  const labels = { yesterday: '어제', 7: '지난 7일', 30: '지난 30일', 90: '지난 90일', 'this-month': '이번 달', 'last-month': '지난 달', custom: '선택 기간' };
-  periodSummary.textContent = labels[selectedPreset];
-  periodDates.textContent = `${formatDate(startDate.value)} – ${formatDate(endDate.value)}`;
-  document.querySelectorAll('[data-period]').forEach(button => button.classList.toggle('active', button.dataset.period === selectedPreset));
-  if (selectedComparisonPreset !== 'custom') setComparisonDateRange();
-  updateComparisonPeriodLabel();
-  if (window.location.hash === '#media-product-report') renderMediaProductReport();
+  updatePeriodLabel();
+  if (isMediaProductReport()) renderMediaProductReport();
   else if (window.location.hash === '#ga-report') renderGaReport();
   else if (!isCampaignReport()) render(['yesterday', '7'].includes(selectedPreset) ? '7' : '30');
   if (isTestReport()) renderCampaignReport();
   else if (isCampaignReport()) refreshCampaignTabData();
   closePeriodPicker();
-  if (isCampaignReport()) saveCampaignReportState();
 }
 
 periodTrigger.addEventListener('click', () => {
-  closeComparisonPeriodPicker();
   if (!periodPicker.hidden) {
     closePeriodPicker();
     return;
   }
-  if (!document.querySelector('#campaign-comparison-period').hidden) {
+  if (isCampaignReport()) {
     campaignPeriodDraft = [startDate.value, endDate.value, campaignCompareStart.value, campaignCompareEnd.value, selectedPreset, customCampaignComparison];
   }
   periodPicker.hidden = false;
   periodTrigger.setAttribute('aria-expanded', 'true');
 });
 document.querySelectorAll('[data-period]').forEach(button => button.addEventListener('click', () => {
-  selectedPreset = button.dataset.period;
-  if (selectedPreset !== 'custom') setDateRange(selectedPreset);
+  const preset = button.dataset.period;
+  if (preset === 'campaign') {
+    const range = selectedCampaignDateRange();
+    if (!range) return;
+    setPeriodInputs(range);
+  } else if (preset !== 'custom') setDateRange(preset);
+  selectedPreset = preset;
+  campaignPeriodError.hidden = true;
   updateCampaignComparisonDefault();
   document.querySelectorAll('[data-period]').forEach(item => item.classList.toggle('active', item === button));
 }));
@@ -2016,28 +2617,8 @@ document.querySelector('#campaign-comparison-reset').addEventListener('click', (
 });
 document.querySelector('#period-apply').addEventListener('click', applyPeriod);
 document.querySelector('#period-cancel').addEventListener('click', closePeriodPicker);
-comparisonPeriodTrigger.addEventListener('click', () => {
-  closePeriodPicker();
-  comparisonPeriodPicker.hidden = !comparisonPeriodPicker.hidden;
-  comparisonPeriodTrigger.setAttribute('aria-expanded', String(!comparisonPeriodPicker.hidden));
-});
-document.querySelectorAll('[data-comparison-period]').forEach(button => button.addEventListener('click', () => {
-  selectedComparisonPreset = button.dataset.comparisonPeriod;
-  if (selectedComparisonPreset !== 'custom') setComparisonDateRange();
-  document.querySelectorAll('[data-comparison-period]').forEach(item => item.classList.toggle('active', item === button));
-}));
-[comparisonStartDate, comparisonEndDate].forEach(input => input.addEventListener('change', () => { selectedComparisonPreset = 'custom'; }));
-document.querySelector('#comparison-period-apply').addEventListener('click', () => {
-  updateComparisonPeriodLabel();
-  if (window.location.hash === '#media-product-report') renderMediaProductReport();
-  else if (window.location.hash === '#ga-report') renderGaReport();
-  else if (!isTestReport()) render(['yesterday', '7'].includes(selectedPreset) ? '7' : '30');
-  closeComparisonPeriodPicker();
-});
-document.querySelector('#comparison-period-cancel').addEventListener('click', closeComparisonPeriodPicker);
 document.addEventListener('click', event => {
   if (!event.target.closest('#primary-period-control')) closePeriodPicker();
-  if (!event.target.closest('#comparison-period-control')) closeComparisonPeriodPicker();
 });
 document.querySelectorAll('.media-filter button').forEach(button => button.addEventListener('click', () => {
   activeChannel = button.dataset.channel;
@@ -2048,22 +2629,20 @@ document.querySelectorAll('.sidebar nav a').forEach(link => link.addEventListene
   if (link.hash === window.location.hash) showReportView(link.hash);
 }));
 document.querySelector('#campaign-select').addEventListener('change', () => {
+  selectedCampaign = document.querySelector('#campaign-select').value;
   updateCampaignDrilldown('campaign');
+  if (dailyReportBrands.has(window.location.hash)) updateDailyBoard();
   const activeTab = document.querySelector('[data-report-tab].active')?.dataset.reportTab || 'summary';
-  saveCampaignReportState({ campaign: document.querySelector('#campaign-select').value });
   showCampaignTab(activeTab);
 });
-campaignBrandSelect.addEventListener('change', () => {
-  saveCampaignReportState({ brand: campaignBrandSelect.value });
-  loadCampaignOptions();
-});
+campaignBrandSelect.addEventListener('change', () => showReportView());
 document.querySelector('#campaign-business').addEventListener('change', () => {
   const select = document.querySelector('#campaign-select');
   if (!isTestReport() && !select.disabled) {
     setCampaignChoices(select.value);
-    saveCampaignReportState({ campaign: select.value });
   }
   updateCampaignDrilldown('business');
+  if (dailyReportBrands.has(window.location.hash)) updateDailyBoard();
   if (!isTestReport()) refreshCampaignTabData();
 });
 document.querySelector('#campaign-media-trigger').addEventListener('click', () => {
@@ -2080,7 +2659,7 @@ document.addEventListener('click', event => {
 });
 document.querySelectorAll('[data-report-tab]').forEach(button => button.addEventListener('click', () => {
   const tab = button.dataset.reportTab;
-  if (!isPrimaryReport()) {
+  if (!isPrimaryReport() || primaryReportRoutes.get(window.location.hash) === tab) {
     showCampaignTab(tab);
     return;
   }
@@ -2219,6 +2798,14 @@ document.querySelectorAll('[data-ga-business]').forEach(button => button.addEven
   renderGaReport();
 }));
 const weeklyMediaUnitButtons = document.querySelectorAll('[data-weekly-media-unit]');
+const mediaPerformancePanel = document.querySelector('.media-performance-panel');
+mediaPerformancePanel.addEventListener('click', event => {
+  const button = event.target.closest('[data-progress-mode]');
+  if (!button || !isCampaignReport() || activeCampaignTab() !== 'media') return;
+  const mode = button.dataset.progressMode;
+  mediaReportPeriodMode = mediaReportPeriodMode === mode ? null : mode;
+  loadCampaignMediaTable();
+});
 weeklyMediaUnitButtons.forEach(button => button.addEventListener('click', () => {
   weeklyMediaUnit = button.dataset.weeklyMediaUnit;
   weeklyMediaUnitButtons.forEach(item => {
@@ -2227,13 +2814,17 @@ weeklyMediaUnitButtons.forEach(button => button.addEventListener('click', () => 
   });
   renderWeeklyMediaTable();
 }));
-document.querySelector('#campaign-media-detail-body').addEventListener('click', event => {
+mediaPerformancePanel.addEventListener('click', event => {
   const row = event.target.closest('.media-drilldown-row');
-  if (row) openMediaDetailDialog(row.dataset.mediaAdType, row.dataset.kpi);
+  const unit = row?.closest('[data-daily-performance-business]')?.dataset.dailyPerformanceBusiness;
+  if (row) openMediaDetailDialog(row.dataset.mediaAdType, row.dataset.kpi,
+    dailyBusinessReports.get(unit));
 });
-document.querySelector('#campaign-media-detail-body').addEventListener('keydown', event => {
+mediaPerformancePanel.addEventListener('keydown', event => {
   const row = event.target.closest('.media-drilldown-row');
-  if (row && ['Enter', ' '].includes(event.key)) { event.preventDefault(); openMediaDetailDialog(row.dataset.mediaAdType, row.dataset.kpi); }
+  if (!row || !['Enter', ' '].includes(event.key)) return;
+  event.preventDefault();
+  row.click();
 });
 const mediaDetailDialog = document.querySelector('#media-detail-dialog');
 document.querySelector('#media-detail-dialog-close').addEventListener('click', () => mediaDetailDialog.close());
@@ -2241,41 +2832,23 @@ document.querySelector('#media-dialog-creative-table thead').addEventListener('c
   const header = event.target.closest('th[data-sort-key]');
   if (!header) return;
   const key = header.dataset.sortKey;
-  creativeSort = creativeSort.key === key
-    ? { key, direction: creativeSort.direction === 'asc' ? 'desc' : 'asc' }
-    : { key, direction: key === 'adName' ? 'asc' : 'desc' };
+  creativeSort = creativeSort.key !== key && key === 'adName' ? { key, direction: 'asc' } : nextReportSort(creativeSort, key);
   renderDialogCreativeTable();
 });
 mediaDetailDialog.addEventListener('click', event => { if (event.target === mediaDetailDialog) mediaDetailDialog.close(); });
 window.addEventListener('hashchange', () => showReportView());
 window.addEventListener('resize', updateCampaignStickyOffsets);
 
-const kstTodayParts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
-  timeZone: 'Asia/Seoul', year: 'numeric', month: 'numeric', day: 'numeric',
-}).formatToParts(new Date()).filter(part => part.type !== 'literal').map(part => [part.type, Number(part.value)]));
-const kstYesterday = new Date(Date.UTC(kstTodayParts.year, kstTodayParts.month - 1, kstTodayParts.day - 1));
-document.querySelector('#campaign-fixed-period-date').textContent = `~${String(kstYesterday.getUTCFullYear()).slice(-2)}/${kstYesterday.getUTCMonth() + 1}/${kstYesterday.getUTCDate()}`;
+document.querySelectorAll('table:not(.sortable-creative-table)').forEach(enableReportTableSorting);
 
-const validStoredDate = value => /^\d{4}-\d{2}-\d{2}$/.test(value ?? '');
+const kstYesterday = addDays(getKoreanToday(), -1);
+document.querySelector('#campaign-fixed-period-date').textContent = `~${String(kstYesterday.getFullYear()).slice(-2)}/${kstYesterday.getMonth() + 1}/${kstYesterday.getDate()}`;
+
 if (!window.location.hash) window.history.replaceState(null, '', '#report-summary');
-if (isCampaignReport()
-  && validStoredDate(savedCampaignReportState.startDate)
-  && validStoredDate(savedCampaignReportState.endDate)
-  && savedCampaignReportState.startDate <= savedCampaignReportState.endDate) {
-  startDate.value = savedCampaignReportState.startDate;
-  endDate.value = savedCampaignReportState.endDate;
-} else {
-  selectedPreset = '7';
-  setDateRange('7');
-}
-if (savedCampaignReportState.customComparison
-  && validDateRange(savedCampaignReportState.comparisonStartDate, savedCampaignReportState.comparisonEndDate)) {
-  customCampaignComparison = true;
-  campaignCompareStart.value = savedCampaignReportState.comparisonStartDate;
-  campaignCompareEnd.value = savedCampaignReportState.comparisonEndDate;
-}
+campaignBrandSelect.value = 'all';
+document.querySelector('#campaign-business').value = 'all';
+setDateRange(selectedPreset);
 applyPeriod();
 updateCampaignDrilldown();
-showCampaignTab(savedCampaignReportState.tab || 'summary', { load: false, persist: false });
+showCampaignTab(readCampaignReportTab(), { load: false, persist: false });
 showReportView();
-if (!isCampaignReport()) loadCampaignOptions();
