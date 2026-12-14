@@ -8,6 +8,10 @@ const amount = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 2 });
 const signedAmount = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 2, signDisplay: 'exceptZero' });
 const percentage = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 1, signDisplay: 'exceptZero' });
 const labels = { revenue: '매체 매출', gaRevenue: 'GA 매출' };
+const snapshotMetrics = {
+  cost: ['광고비', '원'], clicks: ['클릭', '건'], purchases: ['구매', '건'],
+  revenue: ['매체 매출', '원'], roas: ['매체 ROAS', '%'],
+};
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -48,9 +52,61 @@ function renderTable(rows) {
   return wrap;
 }
 
+function snapshotLabel(metric, basis) {
+  const [label] = snapshotMetrics[metric];
+  return basis === 'ga' && ['purchases', 'revenue', 'roas'].includes(metric) ? `GA ${label.replace('매체 ', '')}` : label;
+}
+
+function snapshotValue(metric, value) {
+  return value === null ? '–' : amount.format(value) + snapshotMetrics[metric][1];
+}
+
+function renderSnapshotMediaTable(scope, rows) {
+  const table = element('table');
+  table.setAttribute('aria-label', '매체별 성과');
+  const headers = table.createTHead().insertRow();
+  for (const label of ['매체', ...scope.metrics.map(metric => snapshotLabel(metric, scope.basis))]) {
+    const cell = element('th', label);
+    cell.scope = 'col';
+    headers.append(cell);
+  }
+  const body = table.createTBody();
+  for (const { media, results } of rows) {
+    const row = body.insertRow();
+    const label = element('th', media);
+    label.scope = 'row';
+    row.append(label);
+    for (const { metric, value } of results) row.insertCell().textContent = snapshotValue(metric, value);
+  }
+  const wrap = element('div', '', 'campaign-chat-table campaign-chat-snapshot-table');
+  wrap.tabIndex = 0;
+  wrap.append(table);
+  return wrap;
+}
+
 function renderAnswer(message, data) {
   if (data.clarification) {
     message.textContent = data.clarification;
+    return;
+  }
+  if (data.type === 'snapshot') {
+    const { scope, results } = data;
+    const media = scope.media === 'all' ? '전체 매체' : scope.media;
+    const dates = scope.start === scope.end ? scope.start : scope.start + ' ~ ' + scope.end;
+    message.replaceChildren(element('strong', media + ' · ' + dates), element('p', data.source, 'campaign-chat-period'));
+    if (data.empty) {
+      message.append(element('p', '해당 기간과 매체에서 집계된 데이터를 찾지 못했어요. 날짜와 시트 적재 여부를 확인해 주세요.'));
+    } else {
+      const values = element('ul', '', 'campaign-chat-results');
+      for (const { metric, value } of results) {
+        const item = element('li');
+        item.append(element('span', snapshotLabel(metric, scope.basis)), element('strong', snapshotValue(metric, value)));
+        values.append(item);
+      }
+      message.append(values);
+      if (data.mediaRows?.length) message.append(renderSnapshotMediaTable(scope, data.mediaRows));
+    }
+    if (data.skippedTabs?.length) message.append(element('p', '열 구성이 맞지 않아 집계에서 제외된 탭이 있어요. ' + data.skippedTabs.join(', '), 'campaign-chat-period'));
     return;
   }
   const { scope, results } = data;
@@ -99,11 +155,10 @@ input.addEventListener('keydown', event => {
     if (!submit.disabled) form.requestSubmit();
   }
 });
-const example = document.querySelector('#campaign-chat-example');
-example.addEventListener('click', () => {
+document.querySelectorAll('[data-campaign-chat-example]').forEach(example => example.addEventListener('click', () => {
   input.value = example.textContent.trim();
   input.focus();
-});
+}));
 form.addEventListener('submit', async event => {
   event.preventDefault();
   const question = input.value.trim();
