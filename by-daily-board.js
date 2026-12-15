@@ -2,23 +2,20 @@ const board = document.querySelector('#by-daily-board');
 const tabs = document.querySelector('#by-board-tabs');
 const notes = document.querySelector('#by-board-notes');
 const posts = document.querySelector('#by-board-posts');
+const pagination = document.querySelector('#by-board-pagination');
 const notesPanel = document.querySelector('#by-board-notes-panel');
 const notesToggle = document.querySelector('#by-board-toggle-notes');
 const noteButton = document.querySelector('#by-board-edit-notes');
 const addButton = document.querySelector('#by-board-add');
 const status = document.querySelector('#by-board-status');
 const editor = document.querySelector('#by-board-editor');
-const editorDate = document.querySelector('#by-board-editor-date');
-const editorDateLabel = document.querySelector('#by-board-editor-date-label');
 const form = document.querySelector('#by-board-form');
 const titleLabel = document.querySelector('#by-board-title-label');
-const title = document.querySelector('#by-board-title');
 const content = document.querySelector('#by-board-content');
 const editorStatus = document.querySelector('#by-board-editor-status');
-const deleteButton = document.querySelector('#by-board-delete');
 const cancelButton = document.querySelector('#by-board-cancel');
 const saveButton = document.querySelector('#by-board-save');
-const postDialog = document.querySelector('#by-board-post');
+const postTemplate = document.querySelector('#by-board-post');
 const scopeStorageKey = brand => `${brand.toLowerCase()}-daily-report-tabs`;
 const scopeKey = ({ business, campaign }) => JSON.stringify([business, campaign]);
 const scopeLabel = ({ business, campaign }) => `${business} · ${campaign === 'all' ? '전체 캠페인' : campaign}`;
@@ -42,16 +39,16 @@ let loadId = 0;
 let activeScope;
 let dashboardScope;
 let reportDate;
+let boardPage = 1;
 let selectDashboardScope;
-let viewingPost;
-let editingPost;
-let editingNotes;
 let editorContext;
 let busy = false;
 let beginLoading;
+const reportWindows = new Map();
 
-async function requestReport(method, { brand, date, scope, id, body }) {
+async function requestReport(method, { brand, date, scope, page, id, body }) {
   const params = new URLSearchParams({ date, ...scope });
+  if (page) params.set('page', page);
   if (id) params.set('id', id);
   const options = body ? {
     method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
@@ -59,8 +56,8 @@ async function requestReport(method, { brand, date, scope, id, body }) {
   const response = await fetch(`/api/${brand.toLowerCase()}-daily-reports?${params}`, options);
   const result = await response.json().catch(() => null);
   if (!response.ok || !result) throw new Error(result?.error ?? '게시판 요청을 완료하지 못했습니다.');
-  if (result.scope?.business !== scope.business || result.scope?.campaign !== scope.campaign) {
-    throw new Error('사업부·캠페인별 게시판을 사용하려면 Launcher 미리보기를 다시 실행해 주세요.');
+  if (result.scope?.business !== scope.business || result.scope?.campaign !== scope.campaign || (page && !result.pagination)) {
+    throw new Error('게시판을 불러오려면 Launcher 미리보기를 다시 실행해 주세요.');
   }
   return result;
 }
@@ -114,6 +111,7 @@ function renderTabs(focusKey) {
 
 function activateScope(scope, focus = false) {
   const key = scopeKey(scope);
+  if (!activeScope || scopeKey(activeScope) !== key) boardPage = 1;
   if (!scopes.has(key)) {
     scopes.set(key, scope);
     saveTabs();
@@ -144,26 +142,54 @@ function closeScope(key) {
   renderTabs(nextKey ?? null);
 }
 
-function viewPost(post) {
-  viewingPost = post;
-  document.querySelector('#by-board-post-title').textContent = post.title;
-  document.querySelector('#by-board-post-meta').textContent = `${scopeLabel(activeScope)} · ${reportDate}`;
-  document.querySelector('#by-board-post-body').textContent = post.content;
-  postDialog.showModal();
+function renderPagination(focusPage) {
+  pagination.replaceChildren();
+  pagination.hidden = !report?.pagination.total;
+  if (pagination.hidden) return;
+  const { page, pageCount, total } = report.pagination;
+  const summary = document.createElement('span');
+  summary.textContent = `${page} / ${pageCount} 페이지 · 총 ${total}개`;
+  pagination.append(summary);
+
+  const addPageButton = (text, label, target, disabled = false) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = text;
+    button.setAttribute('aria-label', label);
+    button.disabled = disabled;
+    button.addEventListener('click', () => {
+      if (target === page) return;
+      boardPage = target;
+      loadReport('', { focusPage: true, keepNotes: true });
+    });
+    pagination.append(button);
+    return button;
+  };
+  addPageButton('‹', '이전 페이지', page - 1, page === 1);
+  const firstPage = Math.floor((page - 1) / 5) * 5 + 1;
+  for (let number = firstPage; number <= Math.min(firstPage + 4, pageCount); number += 1) {
+    const button = addPageButton(String(number), `${number} 페이지`, number);
+    if (number === page) {
+      button.setAttribute('aria-current', 'page');
+      if (focusPage) button.focus();
+    }
+  }
+  addPageButton('›', '다음 페이지', page + 1, page === pageCount);
 }
 
-function renderReport() {
+function renderReport(successMessage = '', focusPage = false) {
   notesToggle.disabled = !report;
   noteButton.disabled = !report;
   addButton.disabled = !report;
   notes.textContent = report ? report.notes || '등록된 운영 특이사항이 없습니다.' : '';
   posts.replaceChildren();
+  renderPagination(focusPage);
   if (!report) return;
   if (!report.posts.length) {
-    status.textContent = '작성된 데일리리포트가 없습니다.';
+    status.textContent = successMessage || '작성된 데일리리포트가 없습니다.';
     return;
   }
-  for (const post of [...report.posts].reverse()) {
+  for (const post of report.posts) {
     const row = document.createElement('li');
     const button = document.createElement('button');
     const classification = document.createElement('span');
@@ -172,20 +198,20 @@ function renderReport() {
     button.type = 'button';
     classification.textContent = activeScope.business;
     title.textContent = post.title;
-    date.dateTime = reportDate;
-    date.textContent = reportDate.replaceAll('-', '.');
+    date.dateTime = post.date;
+    date.textContent = post.date.replaceAll('-', '.');
     button.append(classification, title, date);
-    button.addEventListener('click', () => viewPost(post));
+    button.setAttribute('aria-describedby', 'by-board-add-hint');
+    button.addEventListener('click', () => openReportWindow({ brand: boardBrand, date: post.date, scope: activeScope }, post));
     row.append(button);
     posts.append(row);
   }
-  if (report.posts.length >= report.limit) status.textContent = '이 날짜와 탭에 데일리리포트 4개를 작성했습니다.';
 }
 
-async function loadReport() {
+async function loadReport(successMessage = '', { focusPage = false, keepNotes = false } = {}) {
   const id = ++loadId;
   report = undefined;
-  toggleNotes(false);
+  if (!keepNotes) toggleNotes(false);
   renderReport();
   if (!activeScope) {
     status.textContent = '열린 게시판 탭이 없습니다.';
@@ -196,11 +222,12 @@ async function loadReport() {
   status.textContent = '게시글 로딩 중…';
   const finishLoading = beginLoading();
   try {
-    const result = await requestReport('GET', { brand: boardBrand, date, scope });
+    const result = await requestReport('GET', { brand: boardBrand, date, scope, page: boardPage });
     if (id !== loadId) return;
     report = result;
-    status.textContent = '';
-    renderReport();
+    boardPage = report.pagination.page;
+    status.textContent = successMessage;
+    renderReport(successMessage, focusPage);
   } catch (error) {
     if (id === loadId) status.textContent = error.message;
   } finally {
@@ -208,50 +235,136 @@ async function loadReport() {
   }
 }
 
-function openEditor(post, isNotes = false) {
+function openNotesEditor() {
   if (busy) return;
-  editingPost = post;
-  editingNotes = isNotes;
   editorContext = { brand: boardBrand, date: reportDate, scope: activeScope };
-  const creatingPost = !isNotes && !post;
-  editorDateLabel.hidden = !creatingPost;
-  editorDate.disabled = !creatingPost;
-  editorDate.value = editorContext.date;
-  document.querySelector('#by-board-editor-heading').textContent =
-    creatingPost ? '데일리리포트 작성' : `${isNotes ? '운영 특이사항 편집' : '데일리리포트 편집'} · ${editorContext.date}`;
+  document.querySelector('#by-board-editor-heading').textContent = `운영 특이사항 편집 · ${editorContext.date}`;
   document.querySelector('#by-board-editor-scope').textContent = scopeLabel(activeScope);
-  titleLabel.hidden = isNotes;
-  title.required = !isNotes;
-  title.value = post?.title ?? '';
-  content.required = !isNotes;
-  content.value = isNotes ? report.notes : post?.content ?? '';
-  content.placeholder = isNotes ? '오늘의 운영 변경 사항과 확인할 내용을 적어 주세요.'
-    : '캠페인 진척률, 목표 대비 성과, 운영 변경 사항을 적어 주세요.';
-  deleteButton.hidden = !post;
+  titleLabel.hidden = true;
+  content.value = report.notes;
+  content.placeholder = '오늘의 운영 변경 사항과 확인할 내용을 적어 주세요.';
   editorStatus.textContent = '';
   editor.showModal();
-  (isNotes ? content : title).focus();
+  content.focus();
 }
 
-async function saveReport(method) {
+function openReportWindow(context, post) {
+  for (const [key, opened] of reportWindows) {
+    if (opened.closed) reportWindows.delete(key);
+  }
+  const key = post?.id ?? 'new';
+  const existing = reportWindows.get(key);
+  if (existing) {
+    existing.focus();
+    return;
+  }
+  const popup = window.open('', '_blank', 'popup,width=800,height=720,resizable,scrollbars');
+  if (!popup) {
+    status.textContent = '새 창을 열지 못했습니다. 이 사이트의 팝업을 허용한 뒤 다시 시도해 주세요.';
+    return;
+  }
+  reportWindows.set(key, popup);
+  const page = popup.document;
+  page.documentElement.lang = 'ko';
+  const viewport = page.createElement('meta');
+  viewport.name = 'viewport';
+  viewport.content = 'width=device-width, initial-scale=1';
+  const stylesheet = page.createElement('link');
+  stylesheet.rel = 'stylesheet';
+  stylesheet.href = new URL('./styles.css', import.meta.url).href;
+  page.head.append(viewport, stylesheet);
+
+  if (post) {
+    page.title = post.title;
+    const view = page.importNode(postTemplate.content, true);
+    view.querySelector('#by-board-post-title').textContent = post.title;
+    view.querySelector('#by-board-post-meta').textContent = `${context.brand} · ${scopeLabel(context.scope)} · ${context.date}`;
+    view.querySelector('#by-board-post-body').textContent = post.content;
+    view.querySelector('#by-board-post-close').addEventListener('click', () => popup.close());
+    view.querySelector('#by-board-post-edit').addEventListener('click', () => renderReportEditor(popup, context, post));
+    page.body.replaceChildren(view);
+  } else {
+    renderReportEditor(popup, context);
+  }
+}
+
+function renderReportEditor(popup, context, post) {
+  const page = popup.document;
+  page.title = post ? '데일리리포트 편집' : '데일리리포트 작성';
+  const panel = page.createElement('section');
+  panel.className = 'daily-board-editor daily-board-compose';
+  panel.setAttribute('aria-labelledby', 'by-board-editor-heading');
+  const composeForm = page.importNode(form, true);
+  panel.append(composeForm);
+  page.body.replaceChildren(panel);
+  const field = selector => composeForm.querySelector(selector);
+  const date = field('#by-board-editor-date');
+  const composeTitle = field('#by-board-title');
+  const composeContent = field('#by-board-content');
+  const composeStatus = field('#by-board-editor-status');
+  const save = field('#by-board-save');
+  const cancel = field('#by-board-cancel');
+  const remove = field('#by-board-delete');
+
+  field('#by-board-editor-heading').textContent = page.title;
+  field('#by-board-editor-scope').textContent = `${context.brand} · ${scopeLabel(context.scope)}`;
+  field('#by-board-editor-date-label').hidden = false;
+  field('#by-board-title-label').hidden = false;
+  remove.hidden = !post;
+  date.disabled = false;
+  date.value = context.date;
+  composeTitle.required = composeContent.required = true;
+  composeTitle.value = post?.title ?? '';
+  composeContent.value = post?.content ?? '';
+  composeStatus.textContent = '';
+  composeContent.placeholder = '캠페인 진척률, 목표 대비 성과, 운영 변경 사항을 적어 주세요.';
+  cancel.disabled = save.disabled = false;
+  cancel.addEventListener('click', () => popup.close());
+  async function persist(method) {
+    if (save.disabled) return;
+    const deleting = method === 'DELETE';
+    const postDate = deleting ? context.date : date.value;
+    const body = deleting ? undefined : { title: composeTitle.value, content: composeContent.value };
+    if (method === 'PUT' && postDate !== context.date) body.newDate = postDate;
+    date.disabled = save.disabled = cancel.disabled = remove.disabled = true;
+    composeStatus.textContent = deleting ? '삭제 중…' : '저장 중…';
+    try {
+      await requestReport(method, { ...context, date: post ? context.date : postDate, id: post?.id, body });
+      popup.close();
+      if (boardBrand === context.brand && activeScope && scopeKey(activeScope) === scopeKey(context.scope)) {
+        const message = deleting ? '게시글을 삭제했습니다.'
+          : body.newDate ? `${postDate} 게시판으로 게시글을 이동했습니다.`
+            : postDate === reportDate ? '저장했습니다.' : `${postDate} 게시글로 저장했습니다.`;
+        loadReport(message, { keepNotes: true });
+      }
+    } catch (error) {
+      composeStatus.textContent = error.message;
+      date.disabled = save.disabled = cancel.disabled = remove.disabled = false;
+    }
+  }
+  composeForm.addEventListener('submit', event => {
+    event.preventDefault();
+    persist(post ? 'PUT' : 'POST');
+  });
+  remove.addEventListener('click', () => {
+    if (popup.confirm('이 데일리리포트를 삭제할까요?')) persist('DELETE');
+  });
+  composeTitle.focus();
+}
+
+async function saveNotes() {
   if (busy) return;
   const context = editorContext;
-  const id = editingPost?.id;
-  const date = method === 'POST' ? editorDate.value : context.date;
-  const body = method === 'DELETE' ? undefined : { title: title.value, content: content.value };
+  const date = context.date;
+  const body = { content: content.value };
   busy = true;
-  saveButton.disabled = cancelButton.disabled = deleteButton.disabled = true;
+  saveButton.disabled = cancelButton.disabled = true;
   editorStatus.textContent = '';
   try {
-    const result = await requestReport(method, { ...context, date, id, body });
+    await requestReport('PUT', { ...context, body });
     if (boardBrand === context.brand && activeScope && scopeKey(context.scope) === scopeKey(activeScope)) {
       if (date === reportDate) {
-        ++loadId;
-        report = result;
-        status.textContent = method === 'DELETE' ? '게시글을 삭제했습니다.' : '저장했습니다.';
-        renderReport();
-      } else if (method === 'POST') {
-        status.textContent = `${date} 게시글로 저장했습니다.`;
+        loadReport('저장했습니다.', { keepNotes: true });
       }
     }
     editor.close();
@@ -259,7 +372,7 @@ async function saveReport(method) {
     editorStatus.textContent = error.message;
   } finally {
     busy = false;
-    saveButton.disabled = cancelButton.disabled = deleteButton.disabled = false;
+    saveButton.disabled = cancelButton.disabled = false;
   }
 }
 
@@ -269,8 +382,8 @@ export function showDailyBoard(brand, date, scope, { onScopeChange, beginLoading
   const wasHidden = board.hidden;
   const changedBrand = boardBrand !== brand;
   if (changedBrand) {
-    if (postDialog.open) postDialog.close();
     if (editor.open) editor.close();
+    boardPage = 1;
     boardBrand = brand;
     scopes = loadTabs(brand);
     board.setAttribute('aria-label', `${brand} 데일리리포트 게시판`);
@@ -289,19 +402,11 @@ export function showDailyBoard(brand, date, scope, { onScopeChange, beginLoading
 }
 
 notesToggle.addEventListener('click', () => toggleNotes(notesPanel.hidden));
-noteButton.addEventListener('click', () => openEditor(undefined, true));
-addButton.addEventListener('click', () => openEditor());
-document.querySelector('#by-board-post-close').addEventListener('click', () => postDialog.close());
-document.querySelector('#by-board-post-edit').addEventListener('click', () => {
-  postDialog.close();
-  openEditor(viewingPost);
-});
+noteButton.addEventListener('click', openNotesEditor);
+addButton.addEventListener('click', () => openReportWindow({ brand: boardBrand, date: reportDate, scope: activeScope }));
 form.addEventListener('submit', event => {
   event.preventDefault();
-  saveReport(editingNotes || editingPost ? 'PUT' : 'POST');
-});
-deleteButton.addEventListener('click', () => {
-  if (window.confirm('이 데일리리포트를 삭제할까요?')) saveReport('DELETE');
+  saveNotes();
 });
 cancelButton.addEventListener('click', () => editor.close());
 editor.addEventListener('cancel', event => { if (busy) event.preventDefault(); });

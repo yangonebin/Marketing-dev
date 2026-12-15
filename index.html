@@ -237,13 +237,15 @@
               <div id="by-board-tabs" class="daily-board-tabs" role="group" aria-label="사업부·캠페인별 게시판"></div>
               <div class="daily-board-heading daily-board-toolbar">
                 <button id="by-board-toggle-notes" type="button" aria-expanded="false" aria-controls="by-board-notes-panel" disabled>운영 특이사항</button>
-                <button id="by-board-add" type="button" disabled>글 작성</button>
+                <button id="by-board-add" type="button" aria-describedby="by-board-add-hint" disabled>글 작성</button>
+                <span id="by-board-add-hint" hidden>새 창에서 열립니다.</span>
               </div>
               <section id="by-board-notes-panel" hidden aria-labelledby="by-board-notes-heading">
                 <div class="daily-board-heading"><h3 id="by-board-notes-heading"></h3><button id="by-board-edit-notes" type="button" disabled>편집</button></div>
                 <p id="by-board-notes" class="daily-board-text daily-board-notes"></p>
               </section>
               <ul id="by-board-posts" class="daily-board-posts" aria-label="데일리리포트 게시글"></ul>
+              <div id="by-board-pagination" class="daily-board-pagination" role="navigation" aria-label="데일리리포트 페이지" hidden></div>
               <p id="by-board-status" class="daily-board-status" role="status"></p>
             </section>
             <div class="media-report-header">
@@ -252,7 +254,7 @@
             </div>
 
             <article class="panel media-performance-panel">
-              <div class="panel-heading mkt-performance-heading"><div><p class="section-number">01 · MEDIA PERFORMANCE</p><h2>매체별 성과</h2><p id="campaign-media-period-description" class="panel-subtitle" role="status">선택 기간의 매체별 성과 · 한국시간 기준</p></div><div id="mkt-daily-period-controls" class="business-calendar-progress" role="group" aria-label="성과 조회 기준" hidden></div></div>
+              <div class="panel-heading mkt-performance-heading"><div><p class="section-number">01 · MEDIA PERFORMANCE</p><h2>매체별 성과</h2><p id="campaign-media-period-description" class="panel-subtitle" role="status">선택 기간의 매체별 성과</p></div><div id="mkt-daily-period-controls" class="business-calendar-progress" role="group" aria-label="성과 조회 기준" hidden></div></div>
               <div id="mkt-daily-performance-wrap" class="table-wrap" data-daily-performance-business="MKT" tabindex="0" role="region" aria-label="MKT 매체별 목표와 실적" hidden>
                 <p id="mkt-daily-range" class="panel-subtitle" hidden></p>
                 <table class="mkt-daily-performance-table" aria-label="MKT 매체별 목표와 실적">
@@ -355,17 +357,19 @@
       </form>
       <p id="creative-edit-message" class="creative-upload-message" role="status"></p>
     </dialog>
-    <dialog id="by-board-post" class="daily-board-editor" aria-labelledby="by-board-post-title">
-      <div class="daily-board-heading"><h2 id="by-board-post-title"></h2><button id="by-board-post-close" type="button">닫기</button></div>
-      <p id="by-board-post-meta" class="daily-board-status"></p>
-      <p id="by-board-post-body" class="daily-board-text"></p>
-      <div class="daily-board-post-actions"><button id="by-board-post-edit" type="button">편집</button></div>
-    </dialog>
+    <template id="by-board-post">
+      <section class="daily-board-editor daily-board-compose daily-board-reading" aria-labelledby="by-board-post-title">
+        <div class="daily-board-heading"><h2 id="by-board-post-title"></h2><button id="by-board-post-close" type="button">닫기</button></div>
+        <p id="by-board-post-meta" class="daily-board-status"></p>
+        <p id="by-board-post-body" class="daily-board-text"></p>
+        <div class="daily-board-post-actions"><button id="by-board-post-edit" type="button">편집</button></div>
+      </section>
+    </template>
     <dialog id="by-board-editor" class="daily-board-editor" aria-labelledby="by-board-editor-heading">
       <form id="by-board-form">
         <h2 id="by-board-editor-heading"></h2>
         <p id="by-board-editor-scope" class="daily-board-status"></p>
-        <label id="by-board-editor-date-label">게시 날짜<input id="by-board-editor-date" type="date" required /></label>
+        <label id="by-board-editor-date-label" hidden>게시 날짜<input id="by-board-editor-date" type="date" required disabled /></label>
         <label id="by-board-title-label">제목<input id="by-board-title" maxlength="100" /></label>
         <label>본문<textarea id="by-board-content" rows="10" maxlength="10000"></textarea></label>
         <p id="by-board-editor-status" class="daily-board-status" role="status"></p>
@@ -383,9 +387,9 @@
     </dialog>
     <div id="dashboard-loading" class="dashboard-loading" role="status" hidden>
       <span class="dashboard-spinner" aria-hidden="true"></span>
-      <span>로딩 중…</span>
-      <progress id="dashboard-loading-progress" class="dashboard-loading-progress" max="100" aria-label="화면 로딩 진행률" hidden></progress>
-      <span id="dashboard-loading-percent" class="dashboard-loading-percent" aria-hidden="true" hidden></span>
+      <span id="dashboard-loading-label">데이터 불러오는 중…</span>
+      <progress id="dashboard-loading-progress" class="dashboard-loading-progress" aria-label="완료된 데이터 요청 수" hidden></progress>
+      <span id="dashboard-loading-count" class="dashboard-loading-count" hidden></span>
     </div>
     <button id="campaign-chat-launcher" class="campaign-chat-launcher" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="campaign-chat">
       <img src="assets/campaign-chat-icon.png" alt="" width="34" height="34">

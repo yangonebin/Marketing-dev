@@ -36,8 +36,9 @@ let selectedGaTrendMetrics = ['sessions', 'revenue'];
 let creativeLabelHistory = [];
 let currentCampaignCreatives = [];
 const reportLoading = document.querySelector('#dashboard-loading');
+const reportLoadingLabel = document.querySelector('#dashboard-loading-label');
 const reportProgress = document.querySelector('#dashboard-loading-progress');
-const reportProgressValue = document.querySelector('#dashboard-loading-percent');
+const reportProgressValue = document.querySelector('#dashboard-loading-count');
 const reportLoads = new Map();
 
 function updateReportLoading() {
@@ -46,34 +47,39 @@ function updateReportLoading() {
   if (!loads?.size) return;
   let completed = 0;
   let total = 0;
+  let waitingForData = false;
   for (const stage of loads.values()) {
     completed += stage.completed;
-    total += stage.total;
+    total += stage.requests;
+    waitingForData ||= !stage.finished && (stage.requests === 0 || stage.completed < stage.requests);
   }
-  const percent = Math.floor(completed / total * 100);
-  reportProgress.hidden = total < 2;
-  reportProgressValue.hidden = total < 2;
-  reportProgress.value = percent;
-  reportProgressValue.textContent = `${percent}%`;
+  reportLoadingLabel.textContent = waitingForData ? '데이터 불러오는 중…' : '화면 구성 중…';
+  const showRequestCount = total > 1 && completed < total;
+  reportProgress.hidden = reportProgressValue.hidden = !showRequestCount;
+  reportProgress.max = total || 1;
+  reportProgress.value = completed;
+  reportProgressValue.textContent = showRequestCount ? `데이터 요청 ${completed}/${total} 완료` : '';
 }
 
-function beginReportLoad(operation, total = 1) {
+function beginReportLoad(operation, requests = 0) {
   const route = window.location.hash;
   const loads = reportLoads.get(route) ?? new Map();
-  const stage = { completed: 0, total };
+  const stage = { completed: 0, requests, finished: false };
   loads.set(operation, stage);
   reportLoads.set(route, loads);
   updateReportLoading();
   const finish = () => {
-    if (loads.get(operation) !== stage || stage.completed === total) return;
-    stage.completed = total;
-    if ([...loads.values()].every(item => item.completed === item.total)) reportLoads.delete(route);
+    if (loads.get(operation) !== stage || stage.finished) return;
+    stage.finished = true;
+    if ([...loads.values()].every(item => item.finished)) reportLoads.delete(route);
     updateReportLoading();
   };
-  finish.track = promise => promise.finally(() => {
-    if (loads.get(operation) !== stage || stage.completed >= total - 1) return;
-    stage.completed += 1;
-    updateReportLoading();
+  finish.track = promise => promise.then(result => {
+    if (loads.get(operation) === stage && !stage.finished) {
+      stage.completed += 1;
+      updateReportLoading();
+    }
+    return result;
   });
   return finish;
 }
@@ -226,7 +232,7 @@ async function render() {
   const overview = document.querySelector('#overview');
   overview.innerHTML = '<p class="empty-state">실제 성과 데이터를 불러오는 중…</p>';
   const query = (start, end) => new URLSearchParams({ business: activeOverviewBusiness, start, end });
-  const finishLoading = beginReportLoad('overview', 2);
+  const finishLoading = beginReportLoad('overview', 1);
   try {
     const currentData = await finishLoading.track(fetchReportData(`/api/overview-metrics?${query(startDate.value, endDate.value)}`, '현재 기간 데이터를 불러오지 못했습니다.'));
     if (requestId !== overviewMetricRequestId) return;
@@ -344,7 +350,7 @@ async function loadCampaignMediaMetrics() {
   const compareDates = !isTestReport() && appliedCampaignComparison;
   const mediaKeys = definitions.map(({ key }) => key);
   mediaKeys.forEach(key => document.querySelector(`[data-kpi-key="${key}"]`)?.classList.add('loading'));
-  const finishLoading = beginReportLoad('campaign-metrics', compareDates ? 3 : 2);
+  const finishLoading = beginReportLoad('campaign-metrics', compareDates ? 2 : 1);
   try {
     const params = new URLSearchParams({ campaign, business, brand: campaignBrand(), media: [...selectedCampaignMedia].join(','), start: startDate.value, end: endDate.value });
     const endpoint = isTestReport() ? '/api/test-report-metrics' : '/api/campaign-media-metrics';
@@ -513,7 +519,7 @@ async function loadCampaignMediaTable() {
   goalKpi.dataset.split = String(!testMode && business === 'all');
   goalKpi.innerHTML = loadingBlock;
   const requestGroups = 1 + (singleBusiness ? 0 : tables.length);
-  const finishLoading = beginReportLoad('campaign-media', requestGroups + 1);
+  const finishLoading = beginReportLoad('campaign-media', requestGroups);
   try {
     const params = testMode ? new URLSearchParams({ campaign }) : campaignFilterParams({ includePeriod: true });
     if (!testMode) {
@@ -555,12 +561,12 @@ async function loadCampaignMediaTable() {
     });
     if (!daily) renderBusinessProgress(result.businessProgress, goalRows, result.endDate, business, splitConversions, periodMode);
     if (testMode) {
-      periodDescription.textContent = '매체별 운영 시작일부터 전일까지 누적 · 한국시간 기준';
+      periodDescription.textContent = '매체별 운영 시작일부터 전일까지 누적';
     } else {
       const label = periodMode === 'campaign' ? '캠페인 누적' : periodMode === 'month' ? '조회 시작 월'
         : appliedMediaPeriod?.preset === 'campaign' ? '선택 캠페인' : '선택 기간';
       const range = result.startDate ? `${result.startDate} ~ ${result.endDate}` : `${result.endDate}까지`;
-      periodDescription.textContent = `${label} · ${range} · 한국시간 기준`;
+      periodDescription.textContent = `${label} · ${range}`;
       document.querySelector('#campaign-weekly-period').textContent = label;
       document.querySelector('#campaign-daily-description').textContent = `${label}의 일자별 성과`;
     }
@@ -1470,7 +1476,7 @@ function showReportView(hash = window.location.hash) {
   document.querySelectorAll('[data-report-cpo]').forEach(header => { header.hidden = testMode; });
   document.querySelector('#media-performance-business-header').hidden = !testMode;
   document.querySelector('#media-performance-attribute-group').colSpan = testMode ? 5 : 4;
-  document.querySelector('#campaign-media-period-description').textContent = testMode ? '매체별 운영 시작일부터 전일까지 누적 · 한국시간 기준' : '선택 기간의 매체별 성과 · 한국시간 기준';
+  document.querySelector('#campaign-media-period-description').textContent = testMode ? '매체별 운영 시작일부터 전일까지 누적' : '선택 기간의 매체별 성과';
   document.querySelector('#campaign-weekly-period').textContent = testMode ? '전일까지 누적' : '선택 기간';
   document.querySelector('#campaign-daily-description').textContent = testMode ? '전일까지의 실제 일자별 성과' : '선택 기간의 일자별 성과';
   document.querySelectorAll('[data-report-purchase-group]').forEach(header => { header.colSpan = testMode ? testPurchaseColumns.length : purchaseColumns.length; });
@@ -1805,7 +1811,7 @@ async function loadCreativePerformance() {
     return;
   }
   status.textContent = '소재 성과를 불러오는 중…';
-  const finishLoading = beginReportLoad('creative-performance', 2);
+  const finishLoading = beginReportLoad('creative-performance', 1);
   try {
     const params = campaignFilterParams();
     params.set('start', appliedMediaPeriod.start);
@@ -2369,7 +2375,7 @@ async function renderMediaProductReport() {
   ranking.innerHTML = '<p class="empty-state">데이터를 불러오는 중…</p>';
   tableBody.innerHTML = '<tr><td colspan="14" class="empty-state">데이터를 불러오는 중…</td></tr>';
   const query = (start, end) => new URLSearchParams({ business: activeMediaProductBusiness, start, end });
-  const finishLoading = beginReportLoad('media-product', 2);
+  const finishLoading = beginReportLoad('media-product', 1);
   try {
     const currentData = await finishLoading.track(fetchReportData(`/api/media-product-report?${query(startDate.value, endDate.value)}`, '현재 기간 데이터를 불러오지 못했습니다.'));
     if (requestId !== mediaProductRequestId) return;
@@ -2444,7 +2450,7 @@ async function renderGaReport() {
   tableBody.innerHTML = '<tr><td colspan="9" class="empty-state">데이터를 불러오는 중…</td></tr>';
   detailTableBody.innerHTML = '<tr><td colspan="10" class="empty-state">데이터를 불러오는 중…</td></tr>';
   const query = (start, end) => new URLSearchParams({ business: activeGaBusiness, revenueSource: 'ga4', start, end });
-  const finishLoading = beginReportLoad('ga-report', 4);
+  const finishLoading = beginReportLoad('ga-report', 3);
   try {
     const [currentData, campaignData, detailData] = await Promise.all([
       finishLoading.track(fetchReportData(`/api/overview-metrics?${query(startDate.value, endDate.value)}`, '현재 기간 GA 데이터를 불러오지 못했습니다.')),
