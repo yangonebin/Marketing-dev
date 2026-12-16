@@ -95,7 +95,42 @@ test('both accounts require a server session for dashboard data', async () => {
         assert.deepEqual(bk.posts.map(post => post.title), ['BK 전용']);
         const bkPostPath = bkPerfSales + '&id=' + bk.posts[0].id;
         assert.equal((await reportRequest(bkPostPath, 'PUT', { title: 'BK 수정', content: '수정한 내용' })).status, 200);
-        assert.equal((await reportRequest(bkPostPath, 'DELETE')).status, 200);
+        const movedBk = bkPerfSales.replace('2026-12-03', '2026-12-04');
+        const edit = { title: 'BK 날짜 수정', content: '변경된 날짜의 게시글' };
+        assert.equal((await reportRequest(bkPostPath, 'PUT', { ...edit, newDate: '2026-02-30' })).status, 400);
+        for (let i = 0; i < 4; i++) {
+          assert.equal((await reportRequest(movedBk, 'POST', edit)).status, 201);
+        }
+        assert.equal((await reportRequest(bkPostPath, 'PUT', { ...edit, newDate: '2026-12-04' })).status, 409);
+        assert.equal((await (await reportRequest(bkPerfSales)).json()).posts[0].title, 'BK 수정');
+        const destination = movedBk.replace('2026-12-04', '2026-12-05');
+        assert.equal((await reportRequest(destination, 'PUT', { content: '새 날짜 운영 메모' })).status, 200);
+        const moved = await reportRequest(bkPostPath, 'PUT', { ...edit, newDate: '2026-12-05' });
+        assert.equal(moved.status, 200);
+        const source = await moved.json();
+        assert.deepEqual(source.posts, []);
+        assert.equal(source.notes, 'BK 운영 메모');
+        const destinationReport = await (await reportRequest(destination)).json();
+        assert.deepEqual(destinationReport.posts, [{ id: bk.posts[0].id, ...edit }]);
+        assert.equal(destinationReport.notes, '새 날짜 운영 메모');
+        const listPath = bkPerfSales + '&page=';
+        for (let day = 6; day <= 22; day++) {
+          const path = bkPerfSales.replace('2026-12-03', `2026-12-${String(day).padStart(2, '0')}`);
+          assert.equal((await reportRequest(path, 'POST', { ...edit, title: `게시글 ${day}` })).status, 201);
+        }
+        const latest = await (await reportRequest(listPath + '1')).json();
+        assert.deepEqual(latest.pagination, { page: 1, pageCount: 6, total: 22 });
+        assert.deepEqual(latest.posts.map(post => post.date), ['2026-12-22', '2026-12-21', '2026-12-20', '2026-12-19']);
+        assert.equal(latest.notes, 'BK 운영 메모');
+        const oldest = await (await reportRequest(listPath + '7')).json();
+        assert.deepEqual(oldest.pagination, { page: 6, pageCount: 6, total: 22 });
+        assert.deepEqual(oldest.posts.map(post => post.date), ['2026-12-04', '2026-12-04']);
+        assert.equal((await reportRequest(listPath + '0')).status, 400);
+        const byList = await (await reportRequest(perfSales + '&page=1')).json();
+        assert.deepEqual(byList.posts.map(post => post.title), ['PERF 전용']);
+        const legacyList = await (await reportRequest(reportPath + '&page=1')).json();
+        assert.deepEqual(legacyList.posts.map(post => post.date), Array(3).fill('2026-12-03'));
+        assert.equal((await reportRequest(destination + '&id=' + bk.posts[0].id, 'DELETE')).status, 200);
         assert.deepEqual((await (await reportRequest(perfSales)).json()).posts, perf.posts);
       }
       assert.equal((await post('/api/credentials', {}, cookie)).status, 405);
