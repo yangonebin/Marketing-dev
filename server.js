@@ -45,6 +45,7 @@ const dailyReportFiles = new Map(['by', 'bk'].map(brand => [
   `/api/${brand}-daily-reports`, join(creativeDataRoot, `${brand}-daily-reports.json`),
 ]));
 const dailyPostLimit = 4;
+const dailyBoardPageSize = 4;
 const localCreativePreviewRoot = join(root, '.dashboard-data', 'campaign-creative-preview');
 const creativePreviewRoot = existsSync(join(localCreativePreviewRoot, 'manifest.json'))
   ? localCreativePreviewRoot
@@ -523,19 +524,32 @@ const server = createServer(async (request, response) => {
     }
     const params = new URL(request.url, 'http://localhost').searchParams;
     const date = params.get('date');
+    const requestedPage = method === 'GET' ? params.get('page') : null;
     const business = params.get('business') ?? 'all';
     const campaign = params.get('campaign')?.trim() || 'all';
     if (!isCalendarDate(date) || !['all', 'MKT', 'PERF'].includes(business) || campaign.length > 200) {
       json(400, { error: '게시 날짜와 게시판 구분을 확인해 주세요.' });
       return;
     }
+    if (requestedPage !== null && (!/^[1-9]\d*$/.test(requestedPage) || !Number.isSafeInteger(Number(requestedPage)))) {
+      json(400, { error: '게시판 페이지 번호를 확인해 주세요.' });
+      return;
+    }
     const id = params.get('id');
     const editingNotes = method === 'PUT' && !id;
     let title, content;
+    let newDate = date;
     if (method === 'POST' || method === 'PUT') {
       let body;
       try { body = await readJsonBody(request, 48 * 1024); }
       catch { json(400, { error: '게시글 내용을 확인해 주세요.' }); return; }
+      if (method === 'PUT' && id && body?.newDate !== undefined) {
+        newDate = body.newDate;
+        if (typeof newDate !== 'string' || !isCalendarDate(newDate)) {
+          json(400, { error: '변경할 게시 날짜를 확인해 주세요.' });
+          return;
+        }
+      }
       title = typeof body?.title === 'string' ? body.title.trim() : '';
       content = typeof body?.content === 'string' ? body.content.trim() : null;
       if (content === null || content.length > 10000 || (!editingNotes && (!content || !title || title.length > 100))) {
@@ -545,11 +559,29 @@ const server = createServer(async (request, response) => {
     }
     try {
       const reports = existsSync(dailyReportFile) ? JSON.parse(readFileSync(dailyReportFile, 'utf8')) : {};
-      const scopeKey = (unit) => unit === 'all' && campaign === 'all' ? date : JSON.stringify([date, unit, campaign]);
+      const scopeKey = (unit, reportDate = date) => unit === 'all' && campaign === 'all' ? reportDate : JSON.stringify([reportDate, unit, campaign]);
       const postKey = scopeKey(business);
       const notesKey = scopeKey('all');
       const report = reports[postKey] ?? { notes: '', posts: [] };
       const campaignReport = postKey === notesKey ? report : reports[notesKey] ?? { notes: '', posts: [] };
+      if (requestedPage !== null) {
+        const datedReports = Object.keys(reports)
+          .map(key => ({ key, date: key.startsWith('[') ? JSON.parse(key)[0] : key }))
+          .filter(entry => isCalendarDate(entry.date) && entry.key === scopeKey(business, entry.date))
+          .sort((left, right) => right.date.localeCompare(left.date));
+        const posts = datedReports.flatMap(({ key, date }) =>
+          [...reports[key].posts].reverse().map(post => ({ ...post, date })));
+        const pageCount = Math.max(1, Math.ceil(posts.length / dailyBoardPageSize));
+        const page = Math.min(Number(requestedPage), pageCount);
+        const start = (page - 1) * dailyBoardPageSize;
+        json(200, {
+          posts: posts.slice(start, start + dailyBoardPageSize),
+          notes: campaignReport.notes,
+          scope: { business, campaign },
+          pagination: { page, pageCount, total: posts.length },
+        });
+        return;
+      }
       if (method !== 'GET') {
         if (method === 'POST') {
           if (report.posts.length >= dailyPostLimit) {
@@ -562,8 +594,21 @@ const server = createServer(async (request, response) => {
         } else {
           const index = report.posts.findIndex(post => post.id === id);
           if (index < 0) { json(404, { error: '게시글을 찾을 수 없습니다.' }); return; }
-          if (method === 'DELETE') report.posts.splice(index, 1);
-          else report.posts[index] = { id, title, content };
+          if (method === 'DELETE') {
+            report.posts.splice(index, 1);
+          } else if (newDate === date) {
+            report.posts[index] = { id, title, content };
+          } else {
+            const destinationKey = scopeKey(business, newDate);
+            const destination = reports[destinationKey] ?? { notes: '', posts: [] };
+            if (destination.posts.length >= dailyPostLimit) {
+              json(409, { error: '변경할 날짜와 탭에 데일리리포트가 이미 4개 있습니다.' });
+              return;
+            }
+            destination.posts.push({ id, title, content });
+            reports[destinationKey] = destination;
+            report.posts.splice(index, 1);
+          }
         }
         const key = editingNotes ? notesKey : postKey;
         const updated = editingNotes ? campaignReport : report;
