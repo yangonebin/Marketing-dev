@@ -115,6 +115,7 @@ const campaignSheet = {
 let campaignCache = { expiresAt: 0, values: null };
 
 const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
+const gaDataPropertyUrl = 'https://analyticsdata.googleapis.com/v1beta/properties/496808362';
 
 async function getGoogleAccessToken(scope = 'https://www.googleapis.com/auth/spreadsheets.readonly') {
   const credentialsPath = getCredentialsPath();
@@ -160,7 +161,7 @@ async function getGaTotalRevenue({ business = 'all', startDate, endDate, dimensi
     : business === 'PERF'
       ? [{ orGroup: { expressions: [campaignFilter('_EC_'), campaignFilter('PERF')] } }]
       : [{ orGroup: { expressions: [campaignFilter('MKT'), campaignFilter('_EC_'), campaignFilter('PERF')] } }];
-  const apiResponse = await fetch('https://analyticsdata.googleapis.com/v1beta/properties/496808362:runReport', {
+  const apiResponse = await fetch(`${gaDataPropertyUrl}:runReport`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -177,6 +178,95 @@ async function getGaTotalRevenue({ business = 'all', startDate, endDate, dimensi
     dimensions: (row.dimensionValues ?? []).map(value => value.value ?? ''),
     totalRevenue: Number(row.metricValues?.[0]?.value ?? 0),
   }));
+}
+
+async function getGaSessionSegments({ startDate, endDate }) {
+  const query = `WITH events AS (
+    SELECT
+      user_pseudo_id,
+      (SELECT MAX(value.int_value) FROM UNNEST(event_params) WHERE key = 'ga_session_id') AS session_id,
+      (SELECT MAX(value.int_value) FROM UNNEST(event_params) WHERE key = 'ga_session_number') AS session_number,
+      UPPER(COALESCE(
+        NULLIF(session_traffic_source_last_click.cross_channel_campaign.campaign_name, ''),
+        NULLIF(session_traffic_source_last_click.manual_campaign.campaign_name, '')
+      )) AS campaign_name,
+      UPPER(NULLIF(session_traffic_source_last_click.manual_campaign.content, '')) AS ad_content,
+      event_name,
+      event_timestamp,
+      is_active_user,
+      ecommerce.purchase_revenue AS purchase_revenue,
+      ecommerce.refund_value AS refund_value
+    FROM \`planar-method-169102.analytics_496808362.events_*\`
+    WHERE _TABLE_SUFFIX BETWEEN FORMAT_DATE('%Y%m%d', @start_date) AND FORMAT_DATE('%Y%m%d', @end_date)
+  ), sessions AS (
+    SELECT
+      user_pseudo_id,
+      ARRAY_AGG(campaign_name IGNORE NULLS ORDER BY event_name = 'session_start' DESC, event_timestamp, campaign_name LIMIT 1)[SAFE_OFFSET(0)] AS campaign_name,
+      ARRAY_AGG(ad_content IGNORE NULLS ORDER BY event_name = 'session_start' DESC, event_timestamp, ad_content LIMIT 1)[SAFE_OFFSET(0)] AS ad_content,
+      LOGICAL_OR(is_active_user) AS is_active_user,
+      MAX(session_number) > 1 AS is_returning_user,
+      COUNTIF(
+        (event_name IN ('purchase', 'ecommerce_purchase', 'in_app_purchase', 'app_store_subscription_renew', 'app_store_subscription_convert')
+          AND purchase_revenue IS NOT NULL)
+        OR (event_name = 'refund' AND refund_value IS NOT NULL)
+      ) AS transactions,
+      COUNTIF(event_name = 'purchase') AS purchases,
+      SUM(COALESCE(purchase_revenue, 0) - COALESCE(refund_value, 0)) AS purchase_revenue
+    FROM events
+    WHERE user_pseudo_id IS NOT NULL AND session_id IS NOT NULL
+    GROUP BY user_pseudo_id, session_id
+  ), by_sessions AS (
+    SELECT *,
+      STRPOS(campaign_name, 'PERF') > 0 AS is_perf,
+      STRPOS(campaign_name, 'MKT') > 0 OR STRPOS(campaign_name, 'BRD') > 0 AS is_mkt
+    FROM sessions
+    WHERE REGEXP_CONTAINS(campaign_name, r'BY_|[(]BY[)]')
+      OR REGEXP_CONTAINS(ad_content, r'BY_|[(]BY[)]')
+  )
+  SELECT
+    segment,
+    COUNT(by_sessions.user_pseudo_id) AS sessions,
+    COUNT(DISTINCT IF(is_active_user, user_pseudo_id, NULL)) AS active_users,
+    COUNT(DISTINCT IF(is_returning_user, user_pseudo_id, NULL)) AS returning_users,
+    COALESCE(SUM(transactions), 0) AS transactions,
+    COALESCE(SUM(purchases), 0) AS purchases,
+    COALESCE(SUM(purchase_revenue), 0) AS purchase_revenue
+  FROM UNNEST(['PERF', 'MKT', 'PERF + MKT']) AS segment WITH OFFSET AS segment_order
+  LEFT JOIN by_sessions
+    ON (segment IN ('PERF', 'PERF + MKT') AND is_perf)
+    OR (segment IN ('MKT', 'PERF + MKT') AND is_mkt)
+  GROUP BY segment, segment_order
+  ORDER BY segment_order`;
+  const accessToken = await getGoogleAccessToken('https://www.googleapis.com/auth/bigquery.readonly');
+  const queryParameters = [
+    { name: 'start_date', parameterType: { type: 'DATE' }, parameterValue: { value: startDate } },
+    { name: 'end_date', parameterType: { type: 'DATE' }, parameterValue: { value: endDate } },
+  ];
+  const rows = await queryDashboardBigQuery(query, accessToken, queryParameters);
+  return {
+    currencyCode: 'KRW',
+    segments: rows.map(({ f }) => ({
+      name: f[0].v,
+      sessions: Number(f[1].v),
+      activeUsers: Number(f[2].v),
+      returningUsers: Number(f[3].v),
+      transactions: Number(f[4].v),
+      ecommercePurchases: Number(f[5].v),
+      purchaseRevenue: Number(f[6].v),
+    })),
+  };
+}
+
+async function queryDashboardBigQuery(query, accessToken, queryParameters) {
+  const response = await fetch('https://bigquery.googleapis.com/bigquery/v2/projects/planar-method-169102/queries', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query, useLegacySql: false, location: 'asia-northeast3', timeoutMs: 30000, parameterMode: 'NAMED', queryParameters }),
+  });
+  const result = await response.json();
+  if (!response.ok || result.errors?.length) throw new Error(`BigQuery 조회 실패 (${response.status}): ${result.errors?.[0]?.message ?? result.error?.message ?? '알 수 없는 오류'}`);
+  if (!result.jobComplete) throw new Error('BigQuery 조회 시간이 초과되었습니다.');
+  return result.rows ?? [];
 }
 
 async function getCampaignFilters() {
@@ -241,17 +331,6 @@ async function getOverviewMetrics({ business, startDate, endDate, useGaTotalReve
     { name: 'start_date', parameterType: { type: 'DATE' }, parameterValue: { value: startDate } },
     { name: 'end_date', parameterType: { type: 'DATE' }, parameterValue: { value: endDate } },
   ];
-  const execute = async query => {
-    const queryResponse = await fetch('https://bigquery.googleapis.com/bigquery/v2/projects/planar-method-169102/queries', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query, useLegacySql: false, location: 'asia-northeast3', timeoutMs: 30000, parameterMode: 'NAMED', queryParameters }),
-    });
-    const result = await queryResponse.json();
-    if (!queryResponse.ok || result.errors?.length) throw new Error(`BigQuery 조회 실패 (${queryResponse.status}): ${result.errors?.[0]?.message ?? result.error?.message ?? '알 수 없는 오류'}`);
-    if (!result.jobComplete) throw new Error('BigQuery 조회 시간이 초과되었습니다.');
-    return result.rows ?? [];
-  };
   const dailyQuery = `WITH media_daily AS (
     SELECT
       datestamp AS metric_date,
@@ -317,7 +396,9 @@ async function getOverviewMetrics({ business, startDate, endDate, useGaTotalReve
     WHERE datestamp BETWEEN @start_date AND @end_date
       AND (@business = 'all' OR IF(STRPOS(UPPER(COALESCE(campaign_name, '')), 'MKT') > 0, 'MKT', 'PERF') = @business)
     GROUP BY media ORDER BY cost DESC`;
-  const [dailyRows, channelRows] = await Promise.all([execute(dailyQuery), execute(channelQuery)]);
+  const [dailyRows, channelRows] = await Promise.all(
+    [dailyQuery, channelQuery].map(query => queryDashboardBigQuery(query, accessToken, queryParameters)),
+  );
   const trend = dailyRows.map(row => ({
     date: row.f[0]?.v,
     impressions: Number(row.f[1]?.v ?? 0), clicks: Number(row.f[2]?.v ?? 0), views: Number(row.f[3]?.v ?? 0), cost: Number(row.f[4]?.v ?? 0),
@@ -915,6 +996,24 @@ const server = createServer(async (request, response) => {
       console.error(`Media product report error: ${error.message}`);
       response.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       response.end(JSON.stringify({ error: error.message }));
+    }
+    return;
+  }
+  if (pathname === '/api/ga-session-segments') {
+    if (request.method !== 'GET') { json(405, { error: '허용되지 않은 요청입니다.' }); return; }
+    const params = new URL(request.url, 'http://localhost').searchParams;
+    const startDate = params.get('start');
+    const endDate = params.get('end');
+    const isDate = value => /^\d{4}-\d{2}-\d{2}$/.test(value ?? '') &&
+      new Date(value).toJSON()?.slice(0, 10) === value;
+    if (!isDate(startDate) || !isDate(endDate) || startDate > endDate) {
+      json(400, { error: '조회 기간의 시작일과 종료일을 확인해 주세요.' });
+      return;
+    }
+    try {
+      json(200, await getGaSessionSegments({ startDate, endDate }));
+    } catch (error) {
+      json(502, { error: error.message });
     }
     return;
   }

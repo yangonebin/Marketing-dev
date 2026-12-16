@@ -102,6 +102,10 @@
             </div>
           </div>
           </div>
+          <label class="report-business-filter" id="ga-business-filter" hidden>
+            사업부
+            <select id="ga-business"><option value="all">통합</option><option value="PERF">PERF</option><option value="MKT">MKT</option></select>
+          </label>
           <label id="campaign-brand-filter" class="campaign-primary-filter campaign-global-filter" hidden>
             <span>구분</span>
             <select id="campaign-brand"><option value="all">통합</option><option value="BY">BY</option><option value="BK">BK</option></select>
@@ -173,11 +177,33 @@
         </section>
 
         <section id="ga-report" class="report-view ga-report" hidden aria-labelledby="ga-report-title">
-          <div class="ga-report-hero">
-            <div><p class="section-number">GOOGLE ANALYTICS REPORT</p><h2 id="ga-report-title">GA 리포트</h2><p class="panel-subtitle">사이트 유입부터 구매까지의 고객 행동과 매출 흐름을 확인하세요. · 실제 데이터</p></div>
-            <div class="business-toggle" aria-label="GA 사업부 선택"><button class="active" type="button" data-ga-business="all">전체</button><button type="button" data-ga-business="MKT">MKT</button><button type="button" data-ga-business="PERF">PERF</button></div>
-          </div>
-          <div id="ga-kpis" class="ga-kpis"><p class="empty-state">GA 데이터를 불러오는 중…</p></div>
+          <h2 id="ga-report-title" class="ga-report-title">GA 리포트</h2>
+          <section class="panel ga-daily-table-panel" aria-labelledby="ga-session-segments-title">
+            <div class="panel-heading">
+              <h2 id="ga-session-segments-title">BY 세션 비교</h2>
+              <span id="ga-session-segments-status" class="updated-at" role="status"></span>
+            </div>
+            <details class="ga-session-criteria">
+              <summary>기준</summary>
+              <ul>
+                <li><strong>공통</strong> 캠페인명 또는 소재명에 BY_ 또는 (BY) 포함</li>
+                <li><strong>PERF 세션</strong> 캠페인명에 PERF 포함</li>
+                <li><strong>MKT 세션</strong> 캠페인명에 MKT 또는 BRD 포함</li>
+              </ul>
+            </details>
+            <div class="table-wrap">
+              <table class="ga-daily-table ga-session-table" aria-labelledby="ga-session-segments-title">
+                <thead><tr><th scope="col">세션 구분</th><th scope="col">세션 수</th><th scope="col">활성 사용자</th><th scope="col">재방문자 수</th><th scope="col">거래</th><th scope="col">구매</th><th scope="col">구매수익</th></tr></thead>
+                <tbody id="ga-session-segments-body"></tbody>
+              </table>
+            </div>
+          </section>
+          <section class="ga-scoreboard" aria-labelledby="ga-scoreboard-title">
+            <div class="panel-heading">
+              <div><h2 id="ga-scoreboard-title">조회 기간 GA 성과</h2><p class="panel-subtitle">사업부 선택은 여기부터 아래 GA 지표에 적용됩니다.</p></div>
+            </div>
+            <div id="ga-kpis" class="ga-kpis"><p class="empty-state">GA 데이터를 불러오는 중…</p></div>
+          </section>
           <div class="ga-report-grid">
             <article class="panel ga-trend-panel"><div class="panel-heading"><div><p class="section-number">DAILY GA TREND</p><h2 id="ga-trend-title">일자별 세션 수·매출</h2><p id="ga-trend-description" class="panel-subtitle">상단 스코어보드에서 최대 3개 지표를 선택할 수 있습니다.</p></div><div id="ga-trend-legend" class="trend-selects"><span><i class="ga-series-1"></i>세션 수</span><span><i class="ga-series-2"></i>매출</span></div></div><div id="ga-daily-chart" class="ga-daily-chart"><p class="empty-state">데이터를 불러오는 중…</p></div></article>
             <article class="panel ga-campaign-panel"><div class="panel-heading"><div><p class="section-number">TOP PURCHASE CAMPAIGNS</p><h2>구매 TOP 10 세션 캠페인</h2><p class="panel-subtitle">GA 세션 캠페인 · 구매 내림차순<br>※ (direct), (referral), (not set), (organic), (none), (unassigned) 제외</p></div></div><div id="ga-purchase-campaigns" class="ga-purchase-campaigns"><p class="empty-state">데이터를 불러오는 중…</p></div></article>
@@ -205,7 +231,7 @@
             <div class="campaign-filter-panel">
               <a id="campaign-report-data-label" class="campaign-source-label campaign-source-note" href="https://docs.google.com/spreadsheets/d/1AJpOzH3wc3NNxpgaJXPE5F7bshoqLM8L5B9bbadDHK4/edit?gid=1174358383#gid=1174358383" target="_blank" rel="noopener noreferrer">Google Sheets 원본 데이터</a>
               <div id="campaign-summary-filters" class="campaign-filters" aria-label="캠페인 리포트 필터">
-                <label id="campaign-business-filter">사업부<select id="campaign-business"><option value="all" selected>통합</option><option value="PERF">PERF</option><option value="MKT">MKT</option></select></label>
+                <label id="campaign-business-filter" class="report-business-filter">사업부<select id="campaign-business"><option value="all" selected>통합</option><option value="PERF">PERF</option><option value="MKT">MKT</option></select></label>
                 <div class="campaign-media-control">
                   <span>매체</span>
                   <button id="campaign-media-trigger" type="button" aria-expanded="false" aria-controls="campaign-media-options"><strong id="campaign-media-summary">전체 매체</strong><i></i></button>
@@ -270,7 +296,7 @@
               <div class="performance-progress-row"><div class="business-progress-block">
               <div class="business-progress-heading"><div><p class="section-number">BUSINESS GOAL PROGRESS</p><h3>사업부별 목표 진척률</h3></div></div>
               <div id="business-progress-cards" class="media-performance-cards business-progress-cards"><p class="empty-state">사업부별 진척률을 불러오는 중…</p></div>
-              </div><section class="goal-kpi-scoreboard compact" aria-labelledby="goal-kpi-title"><div class="goal-kpi-heading"><div><p class="section-number">GOAL KPI GAP</p><h2 id="goal-kpi-title">목표별 KPI GAP</h2></div></div><div id="goal-kpi-grid" class="goal-kpi-units"><p class="empty-state">목표별 KPI를 불러오는 중…</p></div></section></div>
+              </div><section class="goal-kpi-scoreboard compact" aria-labelledby="goal-kpi-title"><div class="goal-kpi-heading"><div><p id="goal-kpi-caption" class="section-number">KPI ACHIEVEMENT</p><h2 id="goal-kpi-title">목표별 KPI 달성 현황</h2></div></div><div id="goal-kpi-grid" class="goal-kpi-units"><p class="empty-state">목표별 KPI를 불러오는 중…</p></div></section></div>
               <div id="campaign-media-performance-wrap" class="table-wrap"><table id="campaign-media-performance-table" class="media-detail-table">
                 <thead>
                   <tr class="media-group-head"><th id="media-performance-attribute-group" colspan="4" scope="colgroup" class="attribute-group"><span>01</span>속성</th><th colspan="9" scope="colgroup" class="media-metric-group"><span>02</span>매체 데이터</th><th colspan="5" scope="colgroup" class="purchase-group" data-report-purchase-group><span>03</span>구매 데이터</th><th colspan="3" scope="colgroup" class="ga-conversion-group report-ga-column"><span>04</span>GA 전환 데이터</th></tr>
