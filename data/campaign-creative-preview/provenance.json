@@ -958,5 +958,162 @@
     "slide": 6,
     "label": "COL_Toughshield_I",
     "image": "57c6e5eabc104461.jpg"
+  },
+  {
+    "campaign": "Sales",
+    "channel": "메타",
+    "adName": "IMG_Sales_A",
+    "slide": 3,
+    "label": "IMG_Sales_A",
+    "image": "5e888db3a90b0e97.png"
+  },
+  {
+    "campaign": "Sales",
+    "channel": "메타",
+    "adName": "IMG_Sales_D",
+    "slide": 3,
+    "label": "IMG_Sales_D",
+    "image": "e39f30d8c199ac60.png"
+  },
+  {
+    "campaign": "Sales",
+    "channel": "메타",
+    "adName": "IMG_Sales_G",
+    "slide": 3,
+    "label": "IMG_Sales_G",
+    "image": "01d64d256755c667.png"
+  },
+  {
+    "campaign": "Sales",
+    "channel": "메타",
+    "adName": "COL_Sales_L",
+    "slide": 3,
+    "label": "COL_Sales_L",
+    "image": "0d3aacab1762e8b5.png",
+    "sourceImage": "fee80f4fe487dbe0.png",
+    "side": "left"
+  },
+  {
+    "campaign": "Sales",
+    "channel": "메타",
+    "adName": "COL_Sales_K",
+    "slide": 3,
+    "label": "COL_Sales_K",
+    "image": "4c73ece67395cdb1.png",
+    "sourceImage": "fee80f4fe487dbe0.png",
+    "side": "right"
+  },
+  {
+    "campaign": "Sales",
+    "channel": "메타",
+    "adName": "ICARUS_PERF_MO_ASC_IMG_03(2)",
+    "slide": 42,
+    "label": "ICARUS_PERF_MO_ASC_IMG_03(2)",
+    "image": "5f15cb2c70bdfd9a.png"
+  },
+  {
+    "campaign": "Sales",
+    "channel": "메타",
+    "adName": "Stonemaster_PERF_MO_RTG_VID_lightdown_B_01",
+    "slide": 44,
+    "label": "Stonemaster_PERF_MO_RTG_VID_lightdown_B_01",
+    "image": "b5e62aa7689849be.png"
+  },
+  {
+    "campaign": "Sales",
+    "channel": "메타",
+    "adName": "Stonemaster_PERF_MO_RTG_VID_lightdown_D_01",
+    "slide": 44,
+    "label": "Stonemaster_PERF_MO_RTG_VID_lightdown_D_01",
+    "image": "fa17080c7d2752bc.png"
+  },
+  {
+    "campaign": "Diafuse",
+    "channel": "메타",
+    "adName": "COL_Diafuse_D",
+    "slide": 30,
+    "label": "COL_Diafuse_D",
+    "image": "844c4ab69a3de61e.png"
+  },
+  {
+    "campaign": "Sales",
+    "channel": "메타",
+    "adName": "COL_Diafuse_A",
+    "slide": 27,
+    "label": "COL_Diafuse_A",
+    "image": "8367aaea11a0f833.jpg",
+    "sourceCampaign": "Diafuse"
+  },
+  {
+    "campaign": "Sales",
+    "channel": "메타",
+    "adName": "IMG_Stonemaster_D",
+    "slide": 27,
+    "label": "IMG_Stonemaster_D",
+    "image": "94d815c016e14561.jpg",
+    "sourceCampaign": "Stonemaster"
+  },
+  {
+    "campaign": "Sales",
+    "channel": "메타",
+    "adName": "COL_Stonemaster_A",
+    "slide": 39,
+    "label": "COL_Stonemaster_A",
+    "image": "042e4dfaa7db2f74.jpg",
+    "sourceCampaign": "Stonemaster"
+  },
+  {
+    "campaign": "Sales",
+    "channel": "메타",
+    "adName": "COL_Stonemaster_K",
+    "slide": 41,
+    "label": "COL_Stonemaster_K",
+    "image": "36f2b9f4c16067af.jpg",
+    "sourceCampaign": "Stonemaster"
+  },
+  {
+    "campaign": "Sales",
+    "channel": "메타",
+    "adName": "COL_Stonemaster_L",
+    "slide": 41,
+    "label": "COL_Stonemaster_L",
+    "image": "93013cbcacd16537.jpg",
+    "sourceCampaign": "Stonemaster"
+  },
+  {
+    "campaign": "Sales",
+    "channel": "메타",
+    "adName": "COL_Toughshield_A",
+    "slide": 3,
+    "label": "COL_Toughshield_A",
+    "image": "9dd41ee3d0b5d2f4.jpg",
+    "sourceCampaign": "Toughshield"
+  },
+  {
+    "campaign": "Sales",
+    "channel": "메타",
+    "adName": "COL_Toughshield_C",
+    "slide": 3,
+    "label": "COL_Toughshield_C",
+    "image": "d6bc11437c76db42.jpg",
+    "sourceCampaign": "Toughshield"
+  },
+  {
+    "campaign": "Sales",
+    "channel": "메타",
+    "adName": "COL_Toughshield_G",
+    "slide": 6,
+    "label": "COL_Toughshield_G",
+    "image": "636f6eab84b98fff.jpg",
+    "sourceCampaign": "Toughshield"
+  },
+  {
+    "campaign": "Sales",
+    "channel": "메타",
+    "adName": "CRSL_Toughshield_B",
+    "slide": 5,
+    "label": "CRSL_Toughshield_B",
+    "image": "00242b24872d5ee6.jpg",
+    "sourceCampaign": "Toughshield"
   }
 ]

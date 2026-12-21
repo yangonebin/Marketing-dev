@@ -39,46 +39,56 @@ const reportLoadingLabel = document.querySelector('#dashboard-loading-label');
 const reportProgress = document.querySelector('#dashboard-loading-progress');
 const reportProgressValue = document.querySelector('#dashboard-loading-count');
 const reportLoads = new Map();
+let reportElapsedTimer;
 
 function updateReportLoading() {
+  clearInterval(reportElapsedTimer);
   const loads = reportLoads.get(window.location.hash);
   reportLoading.hidden = !loads?.size;
   if (!loads?.size) return;
   let completed = 0;
   let total = 0;
-  let waitingForData = false;
   for (const stage of loads.values()) {
     completed += stage.completed;
     total += stage.requests;
-    waitingForData ||= !stage.finished && (stage.requests === 0 || stage.completed < stage.requests);
   }
-  reportLoadingLabel.textContent = waitingForData ? '데이터 불러오는 중…' : '화면 구성 중…';
-  const showRequestCount = total > 1 && completed < total;
-  reportProgress.hidden = reportProgressValue.hidden = !showRequestCount;
-  reportProgress.max = total || 1;
+  reportLoadingLabel.textContent = completed < total ? '데이터 불러오는 중…' : '화면 구성 중…';
+  const showCount = total > 1 && completed < total;
+  reportProgress.hidden = !showCount;
+  if (!showCount) {
+    const startedAt = loads.values().next().value.startedAt;
+    const showElapsed = () => {
+      const seconds = Math.floor((performance.now() - startedAt) / 1000);
+      reportProgressValue.textContent = seconds ? `${seconds}초 경과` : '';
+    };
+    showElapsed();
+    reportElapsedTimer = setInterval(showElapsed, 1000);
+    return;
+  }
+  reportProgress.max = total;
   reportProgress.value = completed;
-  reportProgressValue.textContent = showRequestCount ? `데이터 요청 ${completed}/${total} 완료` : '';
+  reportProgressValue.textContent = `${completed}/${total} 완료`;
 }
 
-function beginReportLoad(operation, requests = 0) {
+function beginReportLoad(operation, requests = 1) {
   const route = window.location.hash;
   const loads = reportLoads.get(route) ?? new Map();
-  const stage = { completed: 0, requests, finished: false };
+  const stage = { completed: 0, requests, finished: false, startedAt: performance.now() };
   loads.set(operation, stage);
   reportLoads.set(route, loads);
   updateReportLoading();
   const finish = () => {
     if (loads.get(operation) !== stage || stage.finished) return;
     stage.finished = true;
+    stage.completed = stage.requests;
     if ([...loads.values()].every(item => item.finished)) reportLoads.delete(route);
     updateReportLoading();
   };
-  finish.track = promise => promise.then(result => {
+  finish.track = promise => promise.finally(() => {
     if (loads.get(operation) === stage && !stage.finished) {
       stage.completed += 1;
       updateReportLoading();
     }
-    return result;
   });
   return finish;
 }
@@ -1686,6 +1696,42 @@ let creativePerformanceRows = [];
 let creativePerformanceSort = { key: 'cost', direction: 'desc' };
 const creativePerformanceMetrics = [...mediaColumns, ...testPurchaseColumns, ...gaConversionColumns];
 const creativePerformanceBody = document.querySelector('#campaign-creative-performance-body');
+creativePerformanceBody.addEventListener('click', event => {
+  const button = event.target.closest('.sales-creative-image');
+  if (!button) return;
+  const thumbnail = button.querySelector('img');
+  const width = thumbnail.naturalWidth || 480;
+  const height = thumbnail.naturalHeight || 600;
+  const scale = Math.min(1, (screen.availWidth - 48) / width, (screen.availHeight - 120) / height);
+  const w = Math.max(100, Math.round(width * scale));
+  const h = Math.max(100, Math.round(height * scale));
+  const left = Math.round(window.screenX + (window.outerWidth - w) / 2);
+  const top = Math.round(window.screenY + (window.outerHeight - h) / 2);
+  const popup = window.open('', '_blank', `popup=yes,width=${w},height=${h},left=${left},top=${top},resizable=yes`);
+  const doc = popup?.document ?? document;
+  const preview = doc.createElement('img');
+  preview.alt = thumbnail.alt;
+  preview.title = '클릭하거나 Esc 키를 누르면 닫힙니다';
+  preview.style.cssText = 'display:block;max-width:100%;max-height:100vh;object-fit:contain;cursor:zoom-out';
+  if (popup) {
+    popup.opener = null;
+    doc.title = thumbnail.alt;
+    doc.body.style.cssText = 'margin:0;display:grid;place-items:center;height:100vh;background:#10131b';
+    doc.body.append(preview);
+    doc.body.addEventListener('click', () => popup.close());
+    popup.addEventListener('keydown', e => { if (e.key === 'Escape') popup.close(); });
+  } else {
+    const dialog = document.createElement('dialog');
+    dialog.style.cssText = 'padding:0;border:0;max-width:95vw;max-height:95vh';
+    preview.style.maxHeight = '95vh';
+    dialog.append(preview);
+    dialog.addEventListener('click', () => dialog.close());
+    dialog.addEventListener('close', () => dialog.remove(), { once: true });
+    document.body.append(dialog);
+    dialog.showModal();
+  }
+  preview.src = thumbnail.src;
+});
 const creativePerformanceHeader = creativePerformanceBody.closest('table').tHead.rows[1];
 
 creativePerformanceHeader.insertAdjacentHTML('beforeend', creativePerformanceMetrics.map(([key, label]) =>
@@ -1829,7 +1875,7 @@ function renderCreativePerformanceRows() {
   creativePerformanceBody.innerHTML = rows.map(row => {
     const name = escapeHtml(row.adName || '광고이름 없음');
     const image = row.imageUrl
-      ? `<a class="sales-creative-image" href="${escapeHtml(row.imageUrl)}" target="_blank" rel="noopener" aria-label="${name} 이미지 열기"><img src="${escapeHtml(row.imageUrl)}" alt="${name}" loading="lazy" width="34" height="46"></a>`
+      ? `<button type="button" class="sales-creative-image" aria-label="${name} 이미지 새 창으로 열기"><img src="${escapeHtml(row.imageUrl)}" alt="${name}" loading="lazy" width="34" height="46"></button>`
       : '<span class="sales-creative-image-missing">미매칭</span>';
     const start = escapeHtml(row.startDate);
     const end = escapeHtml(row.endDate);
