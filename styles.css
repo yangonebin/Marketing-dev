@@ -255,7 +255,7 @@ td { padding: 12px 8px; }
 .ga-daily-table :is(th, td) { text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; }
 .ga-daily-table :is(th, td):first-child { text-align: left; }
 .ga-daily-table td { color: #dce1ec; }
-.ga-session-table { min-width: 620px; }
+.ga-session-table { min-width: 760px; }
 .ga-session-total > :is(th, td) { color: #f0f6ff; background: #1a2a40; font-weight: 800; }
 .ga-session-criteria { margin-top: 8px; color: #aab4cb; font-size: 12px; line-height: 1.6; }
 .ga-session-criteria summary {

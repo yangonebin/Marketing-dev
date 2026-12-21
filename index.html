@@ -23,11 +23,7 @@
           <a href="#report-mix"><span>04</span>미디어믹스</a>
           <a href="#report-daily"><span>05</span>BY 데일리리포트</a>
           <a href="#report-daily-bk"><span>06</span>BK 데일리리포트</a>
-          <a href="#overview"><span>99</span>성과 개요</a>
-          <a href="#media-product-report"><span>99</span>매체 별 리포트</a>
-          <a href="#ga-report"><span>99</span>GA 리포트</a>
-          <a href="#campaign-report"><span>99</span>캠페인 리포트</a>
-          <a href="#test-report"><span>99</span>테스트 리포트</a>
+          <a href="#ga-report"><span>07</span>GA 리포트</a>
         </nav>
 
         <div class="sidebar-status">
@@ -186,14 +182,19 @@
             <details class="ga-session-criteria">
               <summary>기준</summary>
               <ul>
-                <li><strong>공통</strong> 캠페인명 또는 소재명에 BY_ 또는 (BY) 포함</li>
-                <li><strong>PERF 세션</strong> 캠페인명에 PERF 포함</li>
-                <li><strong>MKT 세션</strong> 캠페인명에 MKT 또는 BRD 포함</li>
+                <li><strong>공통</strong> 조회 기간 중 세션 수동 캠페인 이름에 BY가 포함된 사용자를 대상으로 합니다. 각 조건은 서로 다른 세션에서 충족해도 됩니다.</li>
+                <li><strong>PERF 세션</strong> 세션 수동 캠페인 이름에 PERF가 포함된 사용자의 기간 내 전체 세션</li>
+                <li><strong>MKT 세션</strong> 세션 수동 캠페인 이름에 MKT가 포함된 사용자의 기간 내 전체 세션</li>
+                <li><strong>PERF + MKT 세션</strong> 두 조건을 모두 충족한 사용자의 기간 내 전체 세션을 중복 없이 집계합니다.</li>
+                <li><strong>재방문자 수</strong> 두 번째 이후 세션에서 활성 사용자로 기록된 사람을 한 번씩 집계합니다.</li>
+                <li><strong>재방문율</strong> 재방문자 수 ÷ 활성 사용자 × 100</li>
+                <li><strong>거래</strong> 구매수익 값이 있는 거래 이벤트를 집계합니다. 환불액만 있는 이벤트는 거래 건수에서 제외하고 구매수익에서 차감합니다.</li>
+                <li><strong>구매 전환율</strong> 거래 ÷ 활성 사용자 × 100</li>
               </ul>
             </details>
             <div class="table-wrap">
               <table class="ga-daily-table ga-session-table" aria-labelledby="ga-session-segments-title">
-                <thead><tr><th scope="col">세션 구분</th><th scope="col">세션 수</th><th scope="col">활성 사용자</th><th scope="col">재방문자 수</th><th scope="col">거래</th><th scope="col">구매</th><th scope="col">구매수익</th></tr></thead>
+                <thead><tr><th scope="col">세션 구분</th><th scope="col">세션 수</th><th scope="col">활성 사용자</th><th scope="col">재방문자 수</th><th scope="col">재방문율</th><th scope="col">거래</th><th scope="col" title="거래 ÷ 활성 사용자 × 100">구매 전환율</th><th scope="col">구매수익</th></tr></thead>
                 <tbody id="ga-session-segments-body"></tbody>
               </table>
             </div>
@@ -312,7 +313,17 @@
             </article>
 
             <article class="panel media-daily-panel">
-              <div class="panel-heading"><div><p id="campaign-daily-section-number" class="section-number">03 · DAILY MEDIA PERFORMANCE</p><h2>일자별 매체 성과</h2><p id="campaign-daily-description" class="panel-subtitle">전일까지의 실제 일자별 성과</p></div><div class="media-mini-legend"><span><i style="background:#48d9ff"></i>광고비</span><span><i style="background:#ff8ca2"></i>매출</span></div></div>
+              <div class="panel-heading">
+                <div><p id="campaign-daily-section-number" class="section-number">03 · DAILY MEDIA PERFORMANCE</p><h2 id="media-period-title">일자별 매체 성과</h2><p id="campaign-daily-description" class="panel-subtitle">전일까지의 실제 일자별 성과</p></div>
+                <div class="weekly-ga-heading-actions">
+                  <div class="time-toggle" role="group" aria-label="매체 성과 집계 단위">
+                    <button type="button" data-media-period="daily" class="active" aria-pressed="true">일자별</button>
+                    <button type="button" data-media-period="weekly" aria-pressed="false" title="월요일부터 일요일까지">주차별</button>
+                    <button type="button" data-media-period="monthly" aria-pressed="false">월별</button>
+                  </div>
+                  <div class="media-mini-legend"><span><i style="background:#48d9ff"></i>광고비</span><span><i style="background:#ff8ca2"></i>매출</span></div>
+                </div>
+              </div>
               <div id="campaign-media-daily-chart" class="media-daily-timeseries" aria-label="일자별 광고비와 매출 시계열 그래프"><p class="empty-state">일자별 그래프를 불러오는 중…</p></div>
               <div class="table-wrap"><table class="media-detail-table media-daily-table"><thead><tr class="media-group-head"><th colspan="1" scope="colgroup" class="attribute-group"><span>01</span>속성</th><th colspan="9" scope="colgroup" class="media-metric-group"><span>02</span>매체 데이터</th><th colspan="5" scope="colgroup" class="purchase-group" data-report-purchase-group><span>03</span>구매 데이터</th><th colspan="3" scope="colgroup" class="ga-conversion-group report-ga-column"><span>04</span>GA 전환 데이터</th></tr><tr><th>일자</th><th>광고비</th><th>노출</th><th>클릭</th><th>조회</th><th>CPM</th><th>CPC</th><th>CPV</th><th>CTR</th><th>VTR</th><th>구매</th><th>매출</th><th data-report-cpo>CPO</th><th>CVR</th><th>ROAS</th><th scope="col" class="ga-conversion-cell report-ga-column">구매</th><th scope="col" class="ga-conversion-cell report-ga-column">매출</th><th scope="col" class="ga-conversion-cell report-ga-column">ROAS</th></tr></thead><tbody id="campaign-media-daily-body"><tr><td colspan="15" class="empty-state">일자별 데이터를 불러오는 중…</td></tr></tbody></table></div>
             </article>

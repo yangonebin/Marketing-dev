@@ -832,23 +832,58 @@ function renderWeeklyMediaTable() {
   body.innerHTML = totalRows + (weeklyRows || `<tr><td colspan="${columnCount}" class="empty-state">조회된 주차별 데이터가 없습니다.</td></tr>`);
 }
 
+let mediaPeriod = 'daily';
+let mediaPeriodSource = [];
+let mediaPeriodStart;
+const mediaPeriodButtons = document.querySelectorAll('[data-media-period]');
+mediaPeriodButtons.forEach(button => button.addEventListener('click', () => {
+  mediaPeriod = button.dataset.mediaPeriod;
+  renderDailyMediaPerformance(mediaPeriodSource, mediaPeriodStart);
+}));
+
+function mediaPeriodKey(date, unit) {
+  if (unit === 'monthly') return date.slice(0, 7);
+  if (unit === 'daily') return date;
+  const monday = new Date(date);
+  monday.setUTCDate(monday.getUTCDate() - (monday.getUTCDay() + 6) % 7);
+  return monday.toISOString().slice(0, 10);
+}
+
 function renderDailyMediaPerformance(sourceRows = [], campaignStartDate) {
+  mediaPeriodSource = sourceRows;
+  mediaPeriodStart = campaignStartDate;
+  const label = { daily: '일자별', weekly: '주차별', monthly: '월별' }[mediaPeriod];
+  mediaPeriodButtons.forEach(button => {
+    const active = button.dataset.mediaPeriod === mediaPeriod;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
+  });
+  document.querySelector('#media-period-title').textContent = label + ' 매체 성과';
+  const section = document.querySelector('#campaign-daily-section-number');
+  section.textContent = section.textContent.split(' · ')[0] + ' · ' + mediaPeriod.toUpperCase() + ' MEDIA PERFORMANCE';
+  const description = document.querySelector('#campaign-daily-description');
+  description.textContent = description.textContent.replace(/(일자|주차|월)별 성과.*$/, label + ' 성과')
+    + (mediaPeriod === 'weekly' ? ' · 월요일 시작' : '');
+  document.querySelector('.media-daily-table thead tr:last-child th').textContent =
+    mediaPeriod === 'weekly' ? '주 시작일' : label.slice(0, -1);
   const chart = document.querySelector('#campaign-media-daily-chart');
+  chart.setAttribute('aria-label', label + ' 광고비와 매출 시계열 그래프');
   const body = document.querySelector('#campaign-media-daily-body');
   const dailyMap = new Map();
   sourceRows.forEach(row => {
-    if (!dailyMap.has(row.metricDate)) dailyMap.set(row.metricDate, { metricDate: row.metricDate, ...blankMediaTotals });
-    addMediaTotals(dailyMap.get(row.metricDate), row);
+    const metricDate = mediaPeriodKey(row.metricDate, mediaPeriod);
+    if (!dailyMap.has(metricDate)) dailyMap.set(metricDate, { metricDate, ...blankMediaTotals });
+    addMediaTotals(dailyMap.get(metricDate), row);
   });
   const rows = [...dailyMap.values()].map(withMediaRates).sort((a, b) => a.metricDate.localeCompare(b.metricDate));
   const { columns } = mediaDialogColumns();
   if (!rows.length) {
-    chart.innerHTML = '<p class="empty-state">조회된 일자별 그래프 데이터가 없습니다.</p>';
-    body.innerHTML = `<tr><td colspan="${1 + columns.length}" class="empty-state">조회된 일자별 데이터가 없습니다.</td></tr>`;
+    chart.innerHTML = `<p class="empty-state">조회된 ${label} 그래프 데이터가 없습니다.</p>`;
+    body.innerHTML = `<tr><td colspan="${1 + columns.length}" class="empty-state">조회된 ${label} 데이터가 없습니다.</td></tr>`;
     return;
   }
   let points = rows;
-  if (isTestReport()) {
+  if (isTestReport() && mediaPeriod === 'daily') {
     const firstReportedDay = Date.parse(rows[0].metricDate);
     const plannedStart = Date.parse(campaignStartDate);
     const start = plannedStart < firstReportedDay ? plannedStart : firstReportedDay;
@@ -869,7 +904,8 @@ function renderDailyMediaPerformance(sourceRows = [], campaignStartDate) {
   const revenueY = value => top + plotHeight * (1 - value / maxRevenue);
   const revenuePath = points.map((row, index) => row.revenue == null ? '' : `${index && points[index - 1].revenue != null ? 'L' : 'M'} ${x(index)} ${revenueY(row.revenue)}`).join(' ');
   const labelInterval = Math.max(1, Math.ceil(points.length / 10));
-  chart.innerHTML = `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${points[0].metricDate} ~ ${points.at(-1).metricDate} 광고비와 매출 추이">${[0,1,2,3,4].map(index => `<line class="daily-grid" x1="${left}" y1="${top + plotHeight * index / 4}" x2="${width-right}" y2="${top + plotHeight * index / 4}"/>`).join('')}${points.map((row, index) => { if (row.cost == null) return ''; const barHeight = plotHeight * row.cost / maxCost; return `<rect class="daily-media-cost-bar" x="${left + step * index + step * .2}" y="${top + plotHeight - barHeight}" width="${step * .6}" height="${barHeight}" rx="3"/>`; }).join('')}<path class="daily-media-revenue-line" d="${revenuePath}"/>${points.map((row,index) => row.revenue == null ? '' : `<circle class="daily-media-revenue-point" cx="${x(index)}" cy="${revenueY(row.revenue)}" r="3"/>`).join('')}${points.map((row,index) => index % labelInterval === 0 || index === points.length - 1 ? `<text class="daily-label" x="${x(index)}" y="${height-8}" text-anchor="middle">${Number(row.metricDate.slice(5,7))}/${Number(row.metricDate.slice(8,10))}</text>` : '').join('')}</svg>`;
+  const axisLabel = date => mediaPeriod === 'monthly' ? date : `${Number(date.slice(5,7))}/${Number(date.slice(8,10))}`;
+  chart.innerHTML = `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${points[0].metricDate} ~ ${points.at(-1).metricDate} 광고비와 매출 추이">${[0,1,2,3,4].map(index => `<line class="daily-grid" x1="${left}" y1="${top + plotHeight * index / 4}" x2="${width-right}" y2="${top + plotHeight * index / 4}"/>`).join('')}${points.map((row, index) => { if (row.cost == null) return ''; const barHeight = plotHeight * row.cost / maxCost; return `<rect class="daily-media-cost-bar" x="${left + step * index + step * .2}" y="${top + plotHeight - barHeight}" width="${step * .6}" height="${barHeight}" rx="3"/>`; }).join('')}<path class="daily-media-revenue-line" d="${revenuePath}"/>${points.map((row,index) => row.revenue == null ? '' : `<circle class="daily-media-revenue-point" cx="${x(index)}" cy="${revenueY(row.revenue)}" r="3"/>`).join('')}${points.map((row,index) => index % labelInterval === 0 || index === points.length - 1 ? `<text class="daily-label" x="${x(index)}" y="${height-8}" text-anchor="middle">${axisLabel(row.metricDate)}</text>` : '').join('')}</svg>`;
   body.innerHTML = rows.map(row => `<tr class="media-result-row"><td><strong>${row.metricDate.slice(2).replaceAll('-', '/')}</strong></td>${mediaMetricCells(columns, row)}</tr>`).join('');
   const total = withMediaRates(rows.reduce(addMediaTotals, { ...blankMediaTotals }));
   prependDailyTotal(body, mediaMetricCells(columns, total));
@@ -1448,7 +1484,14 @@ function updateCampaignPeriodControls(campaignMode, testMode, tab) {
   updatePeriodStackVisibility();
 }
 
-function showReportView(hash = window.location.hash) {
+function currentReportRoute() {
+  const hash = window.location.hash;
+  if (isPrimaryReport(hash) || isGaReport(hash)) return hash;
+  window.history.replaceState(null, '', '#report-summary');
+  return '#report-summary';
+}
+
+function showReportView(hash = currentReportRoute()) {
   if (campaignPeriodDraft) closePeriodPicker();
   updateReportLoading();
   const campaignMode = isCampaignReport(hash);
@@ -2461,11 +2504,17 @@ async function renderGaSessionSegments(requestId) {
     const money = /^[A-Z]{3}$/.test(currencyCode ?? '')
       ? new Intl.NumberFormat('ko-KR', { style: 'currency', currency: currencyCode })
       : number;
-    const keys = ['sessions', 'activeUsers', 'returningUsers', 'transactions', 'ecommercePurchases'];
+    const percent = new Intl.NumberFormat('ko-KR', { style: 'percent', minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const rate = (part, base) => part != null && base > 0 ? percent.format(part / base) : '–';
     const format = (value, formatter = number) => value == null ? '–' : formatter.format(value);
     body.innerHTML = segments.map(segment => `<tr${segment.name === 'PERF + MKT' ? ' class="ga-session-total"' : ''}>
       <th scope="row">${escapeHtml(segment.name)} 세션</th>
-      ${keys.map(key => `<td>${format(segment[key])}</td>`).join('')}
+      <td>${format(segment.sessions)}</td>
+      <td>${format(segment.activeUsers)}</td>
+      <td>${format(segment.returningUsers)}</td>
+      <td>${rate(segment.returningUsers, segment.activeUsers)}</td>
+      <td>${format(segment.transactions)}</td>
+      <td>${rate(segment.transactions, segment.activeUsers)}</td>
       <td>${format(segment.purchaseRevenue, money)}</td>
     </tr>`).join('');
     status.textContent = '';
@@ -2888,7 +2937,7 @@ document.querySelectorAll('table:not(.sortable-creative-table)').forEach(enableR
 const kstYesterday = addDays(getKoreanToday(), -1);
 document.querySelector('#campaign-fixed-period-date').textContent = `~${String(kstYesterday.getFullYear()).slice(-2)}/${kstYesterday.getMonth() + 1}/${kstYesterday.getDate()}`;
 
-if (!window.location.hash) window.history.replaceState(null, '', '#report-summary');
+currentReportRoute();
 campaignBrandSelect.value = 'all';
 document.querySelector('#campaign-business').value = 'all';
 setDateRange(selectedPreset);

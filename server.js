@@ -184,57 +184,60 @@ async function getGaSessionSegments({ startDate, endDate }) {
   const query = `WITH events AS (
     SELECT
       user_pseudo_id,
+      NULLIF(user_id, '') AS login_id,
+      event_timestamp,
       (SELECT MAX(value.int_value) FROM UNNEST(event_params) WHERE key = 'ga_session_id') AS session_id,
       (SELECT MAX(value.int_value) FROM UNNEST(event_params) WHERE key = 'ga_session_number') AS session_number,
-      UPPER(COALESCE(
-        NULLIF(session_traffic_source_last_click.cross_channel_campaign.campaign_name, ''),
-        NULLIF(session_traffic_source_last_click.manual_campaign.campaign_name, '')
-      )) AS campaign_name,
-      UPPER(NULLIF(session_traffic_source_last_click.manual_campaign.content, '')) AS ad_content,
+      UPPER(session_traffic_source_last_click.manual_campaign.campaign_name) AS campaign_name,
       event_name,
-      event_timestamp,
       is_active_user,
       ecommerce.purchase_revenue AS purchase_revenue,
       ecommerce.refund_value AS refund_value
     FROM \`planar-method-169102.analytics_496808362.events_*\`
     WHERE _TABLE_SUFFIX BETWEEN FORMAT_DATE('%Y%m%d', @start_date) AND FORMAT_DATE('%Y%m%d', @end_date)
-  ), sessions AS (
+  ), session_events AS (
+    SELECT *,
+      FIRST_VALUE(login_id IGNORE NULLS) OVER session_window AS first_login,
+      MIN(IF(login_id IS NOT NULL, event_timestamp, NULL)) OVER session_window AS first_login_at
+    FROM events
+    WHERE user_pseudo_id IS NOT NULL AND session_id IS NOT NULL
+    WINDOW session_window AS (
+      PARTITION BY user_pseudo_id, session_id ORDER BY event_timestamp, login_id
+      ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
+    )
+  ), identified AS (
+    SELECT *,
+      COALESCE(CONCAT('u:', login_id),
+        IF(event_timestamp < first_login_at, CONCAT('u:', first_login), NULL),
+        CONCAT('d:', user_pseudo_id)) AS visitor,
+      CONCAT(user_pseudo_id, ':', CAST(session_id AS STRING)) AS session_key
+    FROM session_events
+  ), period_users AS (
     SELECT
-      user_pseudo_id,
-      ARRAY_AGG(campaign_name IGNORE NULLS ORDER BY event_name = 'session_start' DESC, event_timestamp, campaign_name LIMIT 1)[SAFE_OFFSET(0)] AS campaign_name,
-      ARRAY_AGG(ad_content IGNORE NULLS ORDER BY event_name = 'session_start' DESC, event_timestamp, ad_content LIMIT 1)[SAFE_OFFSET(0)] AS ad_content,
-      LOGICAL_OR(is_active_user) AS is_active_user,
-      MAX(session_number) > 1 AS is_returning_user,
+      visitor, session_key,
+      LOGICAL_OR(STRPOS(campaign_name, 'BY') > 0) OVER w AS is_by,
+      LOGICAL_OR(STRPOS(campaign_name, 'PERF') > 0) OVER w AS is_perf,
+      LOGICAL_OR(STRPOS(campaign_name, 'MKT') > 0) OVER w AS is_mkt,
+      is_active_user, session_number,
+      event_name, purchase_revenue, refund_value
+    FROM identified
+    WINDOW w AS (PARTITION BY visitor)
+  )
+  SELECT segment, COUNT(DISTINCT session_key) AS sessions,
+      COUNT(DISTINCT IF(is_active_user, visitor, NULL)) AS active_users,
+      COUNT(DISTINCT IF(is_active_user AND session_number > 1, visitor, NULL)) AS returning_users,
       COUNTIF(
-        (event_name IN ('purchase', 'ecommerce_purchase', 'in_app_purchase', 'app_store_subscription_renew', 'app_store_subscription_convert')
-          AND purchase_revenue IS NOT NULL)
-        OR (event_name = 'refund' AND refund_value IS NOT NULL)
+        event_name IN ('purchase', 'ecommerce_purchase', 'in_app_purchase', 'app_store_subscription_renew', 'app_store_subscription_convert', 'refund')
+        AND purchase_revenue IS NOT NULL
       ) AS transactions,
       COUNTIF(event_name = 'purchase') AS purchases,
       SUM(COALESCE(purchase_revenue, 0) - COALESCE(refund_value, 0)) AS purchase_revenue
-    FROM events
-    WHERE user_pseudo_id IS NOT NULL AND session_id IS NOT NULL
-    GROUP BY user_pseudo_id, session_id
-  ), by_sessions AS (
-    SELECT *,
-      STRPOS(campaign_name, 'PERF') > 0 AS is_perf,
-      STRPOS(campaign_name, 'MKT') > 0 OR STRPOS(campaign_name, 'BRD') > 0 AS is_mkt
-    FROM sessions
-    WHERE REGEXP_CONTAINS(campaign_name, r'BY_|[(]BY[)]')
-      OR REGEXP_CONTAINS(ad_content, r'BY_|[(]BY[)]')
-  )
-  SELECT
-    segment,
-    COUNT(by_sessions.user_pseudo_id) AS sessions,
-    COUNT(DISTINCT IF(is_active_user, user_pseudo_id, NULL)) AS active_users,
-    COUNT(DISTINCT IF(is_returning_user, user_pseudo_id, NULL)) AS returning_users,
-    COALESCE(SUM(transactions), 0) AS transactions,
-    COALESCE(SUM(purchases), 0) AS purchases,
-    COALESCE(SUM(purchase_revenue), 0) AS purchase_revenue
   FROM UNNEST(['PERF', 'MKT', 'PERF + MKT']) AS segment WITH OFFSET AS segment_order
-  LEFT JOIN by_sessions
-    ON (segment IN ('PERF', 'PERF + MKT') AND is_perf)
-    OR (segment IN ('MKT', 'PERF + MKT') AND is_mkt)
+  LEFT JOIN period_users ON is_by AND (
+    (segment = 'PERF' AND is_perf)
+    OR (segment = 'MKT' AND is_mkt)
+    OR (segment = 'PERF + MKT' AND is_perf AND is_mkt)
+  )
   GROUP BY segment, segment_order
   ORDER BY segment_order`;
   const accessToken = await getGoogleAccessToken('https://www.googleapis.com/auth/bigquery.readonly');
