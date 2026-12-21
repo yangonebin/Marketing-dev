@@ -9,6 +9,14 @@
 - Sales로 분류된 네이버SA는 PERF의 NV - SA에 연결한다. 브랜드검색과 쇼핑검색은 별도로 집계한다.
 - 매체 성과의 주차는 월요일부터 일요일까지이며 월별은 달력 월 기준이다. 선택한 기간 안의 데이터만 합산한다.
 
+## 소재 이미지 매칭
+
+게재보고 주소는 server.js의 creativeDecks에서 관리한다. 캠페인, 매체, 광고명 순으로 data/campaign-creative-preview/manifest.json에서 이미지를 찾고, provenance.json에 슬라이드 번호와 광고명 근거를 기록한다.
+
+- Sales의 COL_Sales_L과 COL_Sales_K는 Sales 게재보고 3번 슬라이드의 공통 이미지에서 각각 왼쪽과 오른쪽을 사용한다.
+- Sales로 집계된 소재 중 Diafuse, Stonemaster, Toughshield의 메타 광고명과 일치하고 출처가 확인된 9건은 해당 게재보고 이미지를 재사용했다. sourceCampaign에 원본 캠페인을 기록했다.
+- 로컬에 .dashboard-data/campaign-creative-preview/manifest.json이 있으면 기본 매핑보다 우선한다. 새 매핑을 배포할 때는 저장소 기본 목록과 이미지 파일을 함께 갱신한다.
+
 ## GA 리포트
 
 GA4 탐색의 CRM은 대시보드의 PERF에 해당한다. 조회 기간에 세션 수동 캠페인 이름에 BY가 포함된 사용자 중 PERF, MKT를 각각 방문한 사용자와 두 그룹의 교집합을 구한다. 조건은 서로 다른 세션에서 충족할 수 있다. 각 그룹은 해당 사용자의 조회 기간 전체 세션을 집계한다.

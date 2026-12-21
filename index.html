@@ -185,11 +185,6 @@
                 <li><strong>공통</strong> 조회 기간 중 세션 수동 캠페인 이름에 BY가 포함된 사용자를 대상으로 합니다. 각 조건은 서로 다른 세션에서 충족해도 됩니다.</li>
                 <li><strong>PERF 세션</strong> 세션 수동 캠페인 이름에 PERF가 포함된 사용자의 기간 내 전체 세션</li>
                 <li><strong>MKT 세션</strong> 세션 수동 캠페인 이름에 MKT가 포함된 사용자의 기간 내 전체 세션</li>
-                <li><strong>PERF + MKT 세션</strong> 두 조건을 모두 충족한 사용자의 기간 내 전체 세션을 중복 없이 집계합니다.</li>
-                <li><strong>재방문자 수</strong> 두 번째 이후 세션에서 활성 사용자로 기록된 사람을 한 번씩 집계합니다.</li>
-                <li><strong>재방문율</strong> 재방문자 수 ÷ 활성 사용자 × 100</li>
-                <li><strong>거래</strong> 구매수익 값이 있는 거래 이벤트를 집계합니다. 환불액만 있는 이벤트는 거래 건수에서 제외하고 구매수익에서 차감합니다.</li>
-                <li><strong>구매 전환율</strong> 거래 ÷ 활성 사용자 × 100</li>
               </ul>
             </details>
             <div class="table-wrap">
@@ -424,9 +419,8 @@
     </dialog>
     <div id="dashboard-loading" class="dashboard-loading" role="status" hidden>
       <span class="dashboard-spinner" aria-hidden="true"></span>
-      <span id="dashboard-loading-label">데이터 불러오는 중…</span>
-      <progress id="dashboard-loading-progress" class="dashboard-loading-progress" aria-label="완료된 데이터 요청 수" hidden></progress>
-      <span id="dashboard-loading-count" class="dashboard-loading-count" hidden></span>
+      <div><span id="dashboard-loading-label">데이터 불러오는 중…</span> <span id="dashboard-loading-count" class="dashboard-loading-count"></span></div>
+      <progress id="dashboard-loading-progress" class="dashboard-loading-progress" aria-label="완료된 로딩 단계"></progress>
     </div>
     <button id="campaign-chat-launcher" class="campaign-chat-launcher" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="campaign-chat">
       <img src="assets/campaign-chat-icon.png" alt="" width="34" height="34">

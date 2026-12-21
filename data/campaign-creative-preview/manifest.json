@@ -43,7 +43,24 @@
       "IMG_Sales_U_2": "c7f2c63a59ef5292.png",
       "IMG_Sales_U_3": "08d7f48a1ea09359.png",
       "IMG_Sales_U_4": "ed3037c0e7829b3a.png",
-      "IMG_Sales_U_6": "c130f0b1f151d21a.png"
+      "IMG_Sales_U_6": "c130f0b1f151d21a.png",
+      "IMG_Sales_A": "5e888db3a90b0e97.png",
+      "IMG_Sales_D": "e39f30d8c199ac60.png",
+      "IMG_Sales_G": "01d64d256755c667.png",
+      "COL_Sales_L": "0d3aacab1762e8b5.png",
+      "COL_Sales_K": "4c73ece67395cdb1.png",
+      "ICARUS_PERF_MO_ASC_IMG_03(2)": "5f15cb2c70bdfd9a.png",
+      "Stonemaster_PERF_MO_RTG_VID_lightdown_B_01": "b5e62aa7689849be.png",
+      "Stonemaster_PERF_MO_RTG_VID_lightdown_D_01": "fa17080c7d2752bc.png",
+      "COL_Diafuse_A": "8367aaea11a0f833.jpg",
+      "IMG_Stonemaster_D": "94d815c016e14561.jpg",
+      "COL_Stonemaster_A": "042e4dfaa7db2f74.jpg",
+      "COL_Stonemaster_K": "36f2b9f4c16067af.jpg",
+      "COL_Stonemaster_L": "93013cbcacd16537.jpg",
+      "COL_Toughshield_A": "9dd41ee3d0b5d2f4.jpg",
+      "COL_Toughshield_C": "d6bc11437c76db42.jpg",
+      "COL_Toughshield_G": "636f6eab84b98fff.jpg",
+      "CRSL_Toughshield_B": "00242b24872d5ee6.jpg"
     }
   },
   "Diafuse": {
@@ -73,7 +90,8 @@
       "VID_Diafuse_P": "ddd2a187032a4787.jpg",
       "IMG_Diafuse_M": "3f9badb69693e068.jpg",
       "IMG_Diafuse_N": "becb53d9ebd138de.jpg",
-      "VID_Diafuse_D": "c1be2503aa1f2754.jpg"
+      "VID_Diafuse_D": "c1be2503aa1f2754.jpg",
+      "COL_Diafuse_D": "844c4ab69a3de61e.png"
     }
   },
   "Hima WSP": {
