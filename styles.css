@@ -709,6 +709,7 @@ th[aria-sort="descending"] > :is(button, .report-sort-trigger)::after { content:
 .campaign-primary-filter select:hover, .campaign-primary-filter select:focus { border-color: rgba(124,108,255,.5); box-shadow: 0 9px 24px rgba(0,0,0,.22), 0 0 0 3px rgba(124,108,255,.07); outline: none; }
 #test-report-data-label.source-warning { color: #ffca82; font-size: 12px; }
 .campaign-filter-panel { min-width: 0; }
+#campaign-creative-source:not([hidden]) { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-left: auto; justify-content: flex-end; }
 .campaign-source-note { max-width: 320px; margin-left: auto; color: #929db2; font-size: 10px; text-align: right; text-underline-offset: 3px; overflow-wrap: anywhere; }
 .campaign-source-note:hover, .campaign-source-note:focus-visible { color: #f2f1ed; text-decoration: underline; }
 .campaign-source-note.source-warning { color: #ffca82; }

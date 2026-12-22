@@ -4,7 +4,7 @@ import { getAvailableMedia, parseHistoryRows, parseMediaMixRows, parseMediaMixTa
 import { extname, join, normalize } from 'node:path';
 import { randomUUID, sign } from 'node:crypto';
 import { getCampaignYoy } from './campaign-yoy.js';
-import { classifyReportSources, compareCampaignRevenue, createReportSource, reportCampaignCreatives, reportForBrand, reportMediaCatalog, reportMediaProducts, reportMediaSnapshot, reportMediaTable, reportOptions, reportOverview, reportSummary } from './campaign-workbook.js';
+import { classifyReportSources, compareCampaignRevenue, createReportSource, isBagCampaign, reportByDailyTable, reportCampaignCreatives, reportForBrand, reportMediaCatalog, reportMediaProducts, reportMediaSnapshot, reportMediaTable, reportOptions, reportOverview, reportSummary, withSalesMonthlyPlans } from './campaign-workbook.js';
 import { isCampaignRevenueComparison, mediaQuestionHelp, parseCampaignQuestion, parseMediaQuestion } from './campaign-questions.js';
 import { resolveMediaQuestion } from './campaign-question-gpt.js';
 import { createAccounts, createAuth } from './auth.js';
@@ -52,6 +52,11 @@ const creativePreviewRoot = existsSync(join(localCreativePreviewRoot, 'manifest.
   : join(root, 'data', 'campaign-creative-preview');
 const creativePreviewFilename = /^[a-f0-9]{16}\.(?:jpe?g|png)$/;
 const creativeDecks = new Map([
+  ['WinterKids', [
+    { label: '키즈 책가방 게재보고', id: '1L7Eit3nFS1z3xKGyVBdSYu0K6R6EWjh7nUu1rWs9Tgo' },
+    { label: '키즈 26FW 게재보고', id: '1g03epRLbyk_vjIbWsWAUyj7kdA6TB8RNPqp36KCkTgg' },
+    { label: 'BK 운영 게재보고', id: '1GsGFf0HZq88eny7B73q2gBIC4MRbDLb88myHuJ1fThk' },
+  ]],
   ['Sales', '1JziKDGuZUi0LZlZEYp0N4rwQ57zNy7g8pXVD4NCnFOU'],
   ['InvisibleWhite', '1s-jPg8bTtpPxNs0Ai1SQqmTv3WrqueSUbEv_JBJNQqo'],
   ['Diafuse', '1d61VFxYv_5m21GVgGNE8XYBqZwrSkC78XeTHtVWlCkg'],
@@ -796,7 +801,8 @@ const server = createServer(async (request, response) => {
   if (pathname === '/api/campaign-creative-performance') {
     const params = new URL(request.url, 'http://localhost').searchParams;
     const campaign = params.get('campaign');
-    const deck = creativeDecks.get(campaign);
+    const creativeCampaign = isBagCampaign(campaign) ? 'WinterKids' : campaign;
+    const deck = creativeDecks.get(creativeCampaign);
     if (!deck) {
       json(200, { rows: [], sourceUrl: null });
       return;
@@ -814,10 +820,13 @@ const server = createServer(async (request, response) => {
       const rows = reportCampaignCreatives(report, { campaign, business, mediaAdTypes, startDate, endDate: [endDate, reportYesterday()].sort()[0] });
       const manifestPath = join(creativePreviewRoot, 'manifest.json');
       const previews = existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath, 'utf8')) : {};
+      const sources = (Array.isArray(deck) ? deck : [{ label: '게재보고서', id: deck }])
+        .map(({ label, id }) => ({ label, url: 'https://docs.google.com/presentation/d/' + id + '/edit' }));
       json(200, {
-        sourceUrl: 'https://docs.google.com/presentation/d/' + deck + '/edit',
+        sourceUrl: sources[0].url,
+        sources,
         rows: rows.map(row => {
-          const index = previews[campaign]?.[row.tab];
+          const index = previews[creativeCampaign]?.[row.tab];
           const filename = index && Object.hasOwn(index, row.adName) ? index[row.adName] : '';
           return { ...row, imageUrl: creativePreviewFilename.test(filename) ? '/api/campaign-creative-image/' + filename : null };
         }),
@@ -1071,7 +1080,8 @@ const server = createServer(async (request, response) => {
     const brand = pathname === '/api/campaigns' ? new URL(request.url, 'http://localhost').searchParams.get('brand') : null;
     try {
       const filters = await getCampaignFilters();
-      const report = reportForBrand(await getWorkbookCampaignReport(filters), brand);
+      const splitBags = new URL(request.url, 'http://localhost').searchParams.get('mix') !== '1';
+      const report = reportForBrand(await getWorkbookCampaignReport(filters), brand, { splitBags });
       const { campaigns, mediaAdTypes, filterRows } = reportOptions(report);
       response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       response.end(JSON.stringify({ campaigns, mediaAdTypes, filterRows, skippedTabs: report.skippedTabs }));
@@ -1103,9 +1113,10 @@ const server = createServer(async (request, response) => {
       const availableMedia = getAvailableMedia(reportOptions(report).filterRows, campaign, business);
       const mediaAdTypes = (url.searchParams.get('media') ?? '').split(',').filter(value => availableMedia.includes(value));
       const cutoff = reportYesterday();
-      const performance = reportSummary(report, {
+      const options = {
         campaign, business, mediaAdTypes, startDate, endDate: endDate < cutoff ? endDate : cutoff, includeWeeklyGa: !testMode,
-      });
+      };
+      const performance = reportSummary(testMode ? report : withSalesMonthlyPlans(report, options, filters.filterRows), options);
       response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       const yoy = getCampaignYoy(filters.yoyRows, campaign);
       response.end(JSON.stringify({ campaign, business, mediaAdTypes, startDate, endDate, ...performance, yoy, skippedTabs: report.skippedTabs }));
@@ -1132,7 +1143,7 @@ const server = createServer(async (request, response) => {
       const businessColumn = table.headers.indexOf('사업부');
       const mediaColumn = table.headers.indexOf('Media - AD Type');
       const campaigns = ['BY', 'BK'].includes(brand)
-        ? new Set(reportOptions(reportForBrand(await getWorkbookCampaignReport(filters), brand)).campaigns) : null;
+        ? new Set(reportOptions(reportForBrand(await getWorkbookCampaignReport(filters), brand, { splitBags: false })).campaigns) : null;
       const rows = table.rows.filter(row => (campaign === 'all' || row.campaign === campaign)
         && (!campaigns || campaigns.has(row.campaign))
         && (business === 'all' || row.values[businessColumn] === business)
@@ -1160,6 +1171,7 @@ const server = createServer(async (request, response) => {
     try {
       const filters = await getCampaignFilters();
       const brand = testMode ? null : url.searchParams.get('brand');
+      const daily = url.searchParams.get('daily') === '1';
       const report = reportForBrand(await getWorkbookCampaignReport(filters), brand);
       const campaignNames = ['BY', 'BK'].includes(brand) ? new Set(reportOptions(report).campaigns) : null;
       const business = testMode ? 'all' : url.searchParams.get('business') || 'all';
@@ -1167,12 +1179,15 @@ const server = createServer(async (request, response) => {
       const splitConversions = url.searchParams.get('splitConversions') === '1';
       const cumulative = !testMode && url.searchParams.get('cumulative') === '1';
       const cutoff = reportYesterday();
-      const result = reportMediaTable(report, {
+      const options = {
         campaign, business, mediaAdTypes: media === null ? null : media.split(',').filter(Boolean),
         startDate: startDate ?? '', endDate: endDate && endDate < cutoff ? endDate : cutoff,
         mediaHistory: (filters.historyRows ?? []).filter(row => !campaignNames || campaignNames.has(row.campaign)),
         useGaConversions: !testMode && !splitConversions, combineBusinesses: !testMode, cumulative,
-      });
+      };
+      const result = brand === 'BY' && daily
+        ? reportByDailyTable(report, options, filters.filterRows)
+        : reportMediaTable(testMode ? report : withSalesMonthlyPlans(report, options, filters.filterRows), options);
       result.skippedTabs = report.skippedTabs;
       response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       response.end(JSON.stringify(result));

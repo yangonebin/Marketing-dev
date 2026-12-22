@@ -149,9 +149,9 @@ export function createReportSource(getToken, spreadsheetId) {
   };
 }
 
-export function classifyReport(records, filters, { winterKidsSource = false } = {}) {
+function mergePlans(rows) {
   const plans = new Map();
-  for (const row of filters.filterRows) {
+  for (const row of rows) {
     const key = keyOf(row);
     const prior = plans.get(key);
     if (!prior) {
@@ -164,6 +164,11 @@ export function classifyReport(records, filters, { winterKidsSource = false } = 
     if (end && end > (operationDay(prior.operationEnd) ?? '')) prior.operationEnd = row.operationEnd;
     for (const key of Object.keys(prior.target)) prior.target[key] += row.target[key] ?? 0;
   }
+  return plans;
+}
+
+export function classifyReport(records, filters, { winterKidsSource = false } = {}) {
+  const plans = mergePlans(filters.filterRows);
   const campaignKeys = filters.campaigns.map(value => [value, normalize(value)]).filter(([, key]) => key)
     .sort((a, b) => b[1].length - a[1].length);
   const campaignsByKey = new Map(campaignKeys.map(([campaign, key]) => [key, campaign]));
@@ -228,13 +233,24 @@ export function classifyReportSources(records, winterKidsRecords, filters) {
   };
 }
 
-export function reportForBrand(report, brand) {
+const bagGrades = ['저학년', '고학년'];
+const bagCampaign = grade => `책가방(${grade})`;
+
+export const isBagCampaign = campaign => bagGrades.some(grade => bagCampaign(grade) === campaign);
+
+export function reportForBrand(report, brand, { splitBags = true } = {}) {
   if (brand !== 'BY' && brand !== 'BK') return report;
   const isWinterKids = campaign => normalize(campaign) === 'WINTERKIDS';
   const plans = new Map([...report.plans].filter(([, plan]) => isWinterKids(plan.campaign) === (brand === 'BK')));
+  const records = report.records.filter(row => row.brand === brand);
+  const splitKids = splitBags && brand === 'BK';
   return {
-    plans,
-    records: report.records.filter(row => row.brand === brand),
+    plans, splitKids,
+    records: splitKids ? records.map(row => {
+      if (!/bag/i.test(row.campaignName)) return row;
+      const grade = bagGrades.find(name => row.adGroup?.includes(name));
+      return grade ? { ...row, campaign: bagCampaign(grade) } : row;
+    }) : records,
     skippedTabs: report.skippedTabs?.filter(tab => tab.endsWith('_' + brand)),
   };
 }
@@ -390,7 +406,7 @@ export function reportMediaProducts(sources, period) {
   return { rows, daily, gaDaily };
 }
 
-export function reportOptions({ plans, records }) {
+export function reportOptions({ plans, records, splitKids }) {
   const filterRows = new Map(plans);
   for (const row of records) {
     const id = keyOf(row);
@@ -401,6 +417,13 @@ export function reportOptions({ plans, records }) {
     }
   }
   const rows = [...filterRows.values()];
+  if (splitKids) {
+    for (const campaign of bagGrades.map(bagCampaign)) {
+      if (!rows.some(row => row.campaign === campaign)) {
+        rows.push({ campaign, business: 'PERF', mediaAdType: 'MT - 전환' });
+      }
+    }
+  }
   return { filterRows: rows, campaigns: [...new Set(rows.map(row => row.campaign))], mediaAdTypes: [...new Set(rows.map(row => row.mediaAdType))] };
 }
 
@@ -469,6 +492,52 @@ function orderMediaRows(rows) {
   })).sort((a, b) => a.business - b.business || a.kpi - b.kpi || a.media - b.media
     || a.platform.localeCompare(b.platform, 'ko') || a.tie - b.tie)
     .map(item => item.row);
+}
+
+const isSales = name => normalize(name) === 'SALES';
+
+export function withSalesMonthlyPlans(report, { campaign, startDate, endDate, cumulative }, filterRows) {
+  if (campaign !== 'all' && !isSales(campaign)) return report;
+  const sales = filterRows.filter(row => isSales(row.campaign) && report.plans.has(keyOf(row)));
+  if (!sales.length) return report;
+  const other = [...report.plans.values()].filter(row => !isSales(row.campaign));
+  const year = endDate.slice(0, 4);
+  const active = sales.filter(row => {
+    // FCST covers the entire month even when a placement ended earlier.
+    const from = operationDay(row.operationStart)?.slice(0, 2);
+    const to = operationDay(row.operationEnd)?.slice(0, 2);
+    return (!from || year + '-' + from <= endDate.slice(0, 7)) &&
+      (!to || cumulative || !startDate || year + '-' + to >= startDate.slice(0, 7));
+  });
+  return { ...report, plans: mergePlans([...other, ...active]) };
+}
+
+export function reportByDailyTable(report, options, filterRows) {
+  const { campaign, endDate, business } = options;
+  const result = reportMediaTable(withSalesMonthlyPlans(report, options, filterRows), options);
+  if (!isSales(campaign) || business !== 'PERF' || !result.startDate ||
+      result.startDate.slice(0, 7) === endDate.slice(0, 7)) return result;
+
+  // Use only months with plans or actuals, including months with no spend.
+  const months = new Set(result.dailyMedia.map(row => row.metricDate.slice(0, 7)));
+  for (const row of filterRows) {
+    if (!isSales(row.campaign)) continue;
+    const day = operationDay(row.operationStart);
+    if (day) months.add(endDate.slice(0, 4) + '-' + day.slice(0, 2));
+  }
+  result.months = [...months].sort().flatMap(month => {
+    const first = month + '-01';
+    const last = new Date(first);
+    last.setUTCMonth(last.getUTCMonth() + 1, 0);
+    const finalDay = last.toISOString().slice(0, 10);
+    const start = first < result.startDate ? result.startDate : first;
+    const end = finalDay > endDate ? endDate : finalDay;
+    if (start > end) return [];
+    const range = { ...options, startDate: start, endDate: end, cumulative: false };
+    const part = reportMediaTable(withSalesMonthlyPlans(report, range, filterRows), range);
+    return part.rows.length ? [part] : [];
+  });
+  return result;
 }
 
 export function reportMediaTable({ plans, records }, {

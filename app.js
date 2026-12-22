@@ -389,7 +389,8 @@ async function loadCampaignMediaMetrics() {
       card.querySelector('.kpi-progress').innerHTML = isTestReport()
         ? testKpiComparison(key, result.metrics[key], kpiTarget[key])
         : (compareDates ? renderCampaignPeriodChange(key, result.metrics[key], comparison?.metrics?.[key], compareDates) : '')
-          + renderCampaignYoyChange(key, result.metrics[key], result.yoy?.metrics?.[key]);
+          + renderCampaignYoyChange(key, result.metrics[key], result.yoy?.metrics?.[key])
+          + salesMonthlyGoal(campaign, key, result.target);
     });
     renderCampaignTrend(result.trend);
     latestWeeklyGaRows = result.weeklyGa;
@@ -459,6 +460,15 @@ function addMediaTotals(total, row) {
 
 const blankMediaTotals = Object.fromEntries(Object.keys(mediaTotals).map(key => [key, null]));
 const withGaPurchases = row => ({ ...row, purchases: row.gaPurchases, revenue: row.gaRevenue });
+function salesMonthlyGoal(campaign, key, target) {
+  if (campaign.toUpperCase() !== 'SALES' || campaignBrand() === 'BK') return '';
+  // The conversion targets in the media mix are compared with GA, as in 02.
+  if (['purchases', 'mediaRevenue', 'mediaRoas', 'cvr'].includes(key)) return '';
+  const goal = target?.[key === 'conversions' ? 'purchases' : key];
+  if (!(goal > 0)) return '';
+  return `<small class="actual-data" title="조회 기간에 포함된 월의 미디어믹스 목표 합계">월 목표 ${formatTrendValue(key, goal)}</small>`;
+}
+
 function campaignTargetFromFilters(campaign, business) {
   const targets = campaignFilterRows.filter(row => row.target
     && (campaign === 'all' || row.campaign === campaign)
@@ -540,6 +550,7 @@ async function loadCampaignMediaTable() {
       if (periodMode === 'campaign') params.set('cumulative', '1');
     }
     if (splitConversions) params.set('splitConversions', '1');
+    if (daily) params.set('daily', '1');
     const endpoint = testMode ? '/api/test-report-media-table' : '/api/campaign-media-table';
     const load = query => finishLoading.track(fetchReportData(`${endpoint}?${query}`, '매체 데이터를 불러오지 못했습니다.'));
     const unitRequests = singleBusiness ? [] : tables.map(({ unit }) => {
@@ -770,26 +781,40 @@ function renderDailyPerformance(result, { unit, body, attributes, targets, group
   const sum = rows => rows.reduce(addMediaTotals, { ...blankMediaTotals });
   const subtotal = (label, actual, target, className) =>
     `<tr class="${className}"><th scope="row" class="report-total-label" colspan="${attributes.length}">${escapeHtml(label)}</th>${metrics(actual, target)}</tr>`;
-  const groupKey = perf ? perfMediaGroup : row => row.kpi;
-  const groupedRows = Map.groupBy(result.rows, groupKey);
-  const groupOrder = perf ? ['SA', 'DA'].filter(group => groupedRows.has(group)) : [...groupedRows.keys()];
-  const rows = groupOrder.flatMap(group => groupedRows.get(group)).map(row => {
-    const period = dailyOperationPeriod(row, result.endDate, perf);
-    return `<tr class="media-drilldown-row" data-kpi="${escapeHtml(row.kpi)}" data-media-ad-type="${escapeHtml(row.mediaAdType)}" tabindex="0" aria-label="${escapeHtml(row.media)} 일자별 상세 보기">
-      <td>${escapeHtml(row.platform)}</td><th scope="row">${escapeHtml((perf && perfAdSlots[row.mediaAdType]) || row.media)}</th><td>${period}</td>
-      ${metrics(row, row.target)}
-    </tr>`;
-  }).join('');
-  const subtotals = groupOrder.map(group => {
-    const items = groupedRows.get(group);
-    const groupTotals = perf ? null : result.goalKpiRows?.find(row => row.business === unit && row.kpi === group);
-    const label = `${group || '미분류'} TOTAL`;
-    return subtotal(label, groupTotals ?? sum(items), groupTotals?.target ?? sum(items.map(row => row.target)),
-      'mkt-kpi-total');
-  }).join('');
-  const overall = result.businessProgress?.find(row => row.business === unit);
-  body.innerHTML = rows + subtotals + subtotal(`${unit} TOTAL`, overall?.actual ?? result.weeklyTotal ?? sum(result.rows),
-    overall?.target ?? sum(result.rows.map(row => row.target)), 'mkt-grand-total');
+  const renderPeriod = (result, month = '') => {
+    const groupKey = perf ? perfMediaGroup : row => row.kpi;
+    const groupedRows = Map.groupBy(result.rows, groupKey);
+    const groupOrder = perf ? ['SA', 'DA'].filter(group => groupedRows.has(group)) : [...groupedRows.keys()];
+    const rows = groupOrder.flatMap(group => groupedRows.get(group)).map(row => {
+      const period = dailyOperationPeriod(row, result.endDate, perf);
+      return `<tr class="media-drilldown-row" data-month="${escapeHtml(month)}" data-kpi="${escapeHtml(row.kpi)}" data-media-ad-type="${escapeHtml(row.mediaAdType)}" tabindex="0" aria-label="${escapeHtml(row.media)} 일자별 상세 보기">
+        <td>${escapeHtml(row.platform)}</td><th scope="row">${escapeHtml((perf && perfAdSlots[row.mediaAdType]) || row.media)}</th><td>${period}</td>
+        ${metrics(row, row.target)}
+      </tr>`;
+    }).join('');
+    const subtotals = groupOrder.map(group => {
+      const items = groupedRows.get(group);
+      const groupTotals = perf ? null : result.goalKpiRows?.find(row => row.business === unit && row.kpi === group);
+      const label = `${group || '미분류'} TOTAL`;
+      return subtotal(label, groupTotals ?? sum(items), groupTotals?.target ?? sum(items.map(row => row.target)),
+        'mkt-kpi-total');
+    }).join('');
+    const overall = result.businessProgress?.find(row => row.business === unit);
+    return rows + subtotals + subtotal(`${month || unit} TOTAL`, overall?.actual ?? result.weeklyTotal ?? sum(result.rows),
+      overall?.target ?? sum(result.rows.map(row => row.target)), 'mkt-grand-total');
+  };
+  if (!result.months?.length) {
+    body.innerHTML = renderPeriod(result);
+    return;
+  }
+  const overall = result.businessProgress.find(row => row.business === unit);
+  body.innerHTML = result.months.map(part => {
+    const month = part.startDate.slice(0, 7);
+    dailyBusinessReports.set(unit + month, part);
+    const columns = attributes.length + targets.length + actualColumnCount(groups);
+    return `<tr class="mkt-kpi-total"><th colspan="${columns}">${escapeHtml(part.startDate)} ~ ${escapeHtml(part.endDate)}</th></tr>`
+      + renderPeriod(part, month);
+  }).join('') + subtotal(`${unit} TOTAL`, result.weeklyTotal, overall?.target, 'mkt-grand-total');
 }
 
 function mediaGroupHeaders(attributeCount, purchaseCount) {
@@ -1390,7 +1415,8 @@ const primaryReportRoutes = new Map([
 const isPrimaryReport = (hash = window.location.hash) => primaryReportRoutes.has(hash);
 const isCampaignReport = (hash = window.location.hash) => hash === '#campaign-report' || isTestReport(hash) || isPrimaryReport(hash);
 const campaignBrand = (hash = window.location.hash) => isTestReport(hash) ? 'all' : dailyReportBrands.get(hash) ?? document.querySelector('#campaign-brand').value;
-const campaignOptionsKey = () => isTestReport() ? 'test' : campaignBrand();
+const campaignOptionsKey = () => isTestReport() ? 'test'
+  : window.location.hash === '#report-mix' && campaignBrand() === 'BK' ? 'BK-mix' : campaignBrand();
 const activeCampaignTab = () => document.querySelector('[data-report-tab].active')?.dataset.reportTab ?? 'summary';
 
 function updateDailyPerformanceLayout(hash = window.location.hash) {
@@ -1432,12 +1458,12 @@ function applyDailyBoardScope({ business, campaign }) {
 function updateDailyBoard(hash = window.location.hash) {
   const board = document.querySelector('#by-daily-board');
   const brand = dailyReportBrands.get(hash);
-  if (!brand || campaignOptionsMode !== brand) {
+  if (!brand || campaignOptionsMode !== campaignOptionsKey()) {
     board.hidden = true;
     return;
   }
   const finishLoading = beginReportLoad('board-module');
-  const stillActive = () => dailyReportBrands.get(window.location.hash) === brand && campaignOptionsMode === brand;
+  const stillActive = () => dailyReportBrands.get(window.location.hash) === brand && campaignOptionsMode === campaignOptionsKey();
   dailyBoardModule ??= import('./by-daily-board.js');
   dailyBoardModule.then(({ showDailyBoard }) => {
     if (!stillActive()) return;
@@ -1914,7 +1940,15 @@ async function loadCreativePerformance() {
     if (!isCurrent()) return;
     const rows = data.rows;
     if (data.sourceUrl) {
-      source.href = data.sourceUrl;
+      source.replaceChildren(...(data.sources ?? [{ label: '게재보고서', url: data.sourceUrl }]).map(({ label, url }) => {
+        const link = document.createElement('a');
+        link.className = 'campaign-source-note';
+        link.href = url;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = label;
+        return link;
+      }));
       source.hidden = false;
     }
     const matched = rows.filter(row => row.imageUrl).length;
@@ -2243,7 +2277,9 @@ async function loadCampaignOptions() {
   select.replaceChildren(new Option(selectedCampaign === 'all' ? '전체 캠페인' : selectedCampaign, selectedCampaign));
   const finishLoading = beginReportLoad('campaign-options');
   try {
-    const endpoint = testMode ? '/api/test-report-campaigns' : '/api/campaigns?' + new URLSearchParams({ brand: campaignBrand() });
+    const endpoint = testMode ? '/api/test-report-campaigns' : '/api/campaigns?' + new URLSearchParams({
+      brand: campaignBrand(), mix: optionsKey === 'BK-mix' ? '1' : '0',
+    });
     const response = await fetch(endpoint, { headers: { Accept: 'application/json' } });
     const result = await readJsonResponse(response);
     if (!stillActive()) return;
@@ -2957,7 +2993,7 @@ mediaPerformancePanel.addEventListener('click', event => {
   const row = event.target.closest('.media-drilldown-row');
   const unit = row?.closest('[data-daily-performance-business]')?.dataset.dailyPerformanceBusiness;
   if (row) openMediaDetailDialog(row.dataset.mediaAdType, row.dataset.kpi,
-    dailyBusinessReports.get(unit));
+    dailyBusinessReports.get(unit + (row.dataset.month || '')));
 });
 mediaPerformancePanel.addEventListener('keydown', event => {
   const row = event.target.closest('.media-drilldown-row');

@@ -1,6 +1,60 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { classifyReportSources, reportCampaignCreatives, reportForBrand, reportMediaProducts, reportMediaTable, reportOptions, reportOverview, reportSummary } from './campaign-workbook.js';
+import { classifyReportSources, reportByDailyTable, reportCampaignCreatives, reportForBrand, reportMediaProducts, reportMediaTable, reportOptions, reportOverview, reportSummary, withSalesMonthlyPlans } from './campaign-workbook.js';
+
+test('BK 책가방은 캠페인과 세트로 구분하고 기존 합계에 중복 반영하지 않는다', () => {
+  const options = { campaign: 'WinterKids', business: 'PERF', startDate: '2026-12-01',
+    endDate: '2026-12-20', mediaHistory: [] };
+  const bag = { campaign: 'WinterKids', campaignName: 'Kids_Bag', adGroup: 'MO_저학년',
+    business: 'PERF', date: '2026-12-15', mediaAdType: 'MT - 전환', tab: '메타', cost: 100 };
+  const records = [bag, { ...bag, campaignName: 'Kids' }, { ...bag, date: '2026-11-01' }];
+  const source = { records: records.map(row => ({ ...row, brand: 'BK' })), plans: new Map() };
+  const daily = () => reportForBrand(source, 'BK');
+  const cost = campaign => reportMediaTable(daily(), { ...options, campaign }).weeklyTotal.cost;
+  assert.deepEqual(reportOptions(reportForBrand(source, 'BK', { splitBags: false })).campaigns, ['WinterKids']);
+  const optionsForBag = { ...options, campaign: '책가방(저학년)', mediaAdTypes: ['MT - 전환'] };
+  assert.equal(reportSummary(daily(), optionsForBag).metrics.cost, 100);
+  source.records[0].adName = 'Kids_Bag_1';
+  assert.deepEqual(reportCampaignCreatives(daily(), optionsForBag).map(row => row.adName), ['Kids_Bag_1']);
+  assert.ok(reportOptions(daily()).campaigns.includes('책가방(고학년)'));
+  assert.equal(cost('WinterKids'), 100);
+  assert.equal(cost('책가방(저학년)'), 100);
+  assert.equal(cost('책가방(고학년)'), null);
+  assert.equal(cost('all'), 200);
+  source.records.push({ ...bag, brand: 'BK', adGroup: 'MO_고학년', cost: 30 });
+  assert.equal(cost('책가방(고학년)'), 30);
+  assert.equal(cost('all'), 230);
+});
+
+test('BY Sales 일별 실적에 월별 계획을 적용하고 월 경계에서 분리한다', () => {
+  const filterRows = [11, 12].map(month => ({
+    campaign: 'Sales', business: 'PERF', kpi: '전환', mediaAdType: 'NV - SA',
+    operationStart: month + '월 1일', operationEnd: month + '월 3일', target: { cost: month * 100 },
+  }));
+  const records = ['2026-11-30', '2026-12-20'].map((date, i) =>
+    ({ date, tab: '네이버SA', campaignName: 'BY_PERF_Sales', cost: (i + 1) * 10 }));
+  const report = classifyReportSources(records, [], { campaigns: ['Sales'], filterRows, mediaFilters: {} });
+  const options = { campaign: 'Sales', business: 'PERF', combineBusinesses: true,
+    startDate: '2026-11-30', endDate: '2026-12-20', mediaHistory: [] };
+  const daily = reportByDailyTable(report, options, filterRows);
+  assert.deepEqual(daily.months.map(m => [m.rows[0].target.cost, m.weeklyTotal.cost]), [[1100, 10], [1200, 20]]);
+  assert.equal(daily.weeklyTotal.cost, 30);
+  const day = reportByDailyTable(report, { ...options, startDate: options.endDate }, filterRows);
+  assert.equal(day.businessProgress[0].target.cost, 1200);
+  assert.equal(day.rows[0].cost, 20);
+  const query = { ...options, startDate: options.endDate, mediaAdTypes: ['NV - SA'] };
+  const scoped = withSalesMonthlyPlans(report, query, filterRows);
+  const summary = reportSummary(scoped, query);
+  const media = reportMediaTable(scoped, query);
+  assert.equal(summary.target.cost, 1200);
+  assert.equal(summary.metrics.cost, 20);
+  assert.equal(media.rows[0].target.cost, 1200);
+  assert.equal(media.businessProgress[0].target.cost, 1200);
+  assert.equal(media.goalKpiRows[0].target.cost, 1200);
+  const multi = withSalesMonthlyPlans(report, options, filterRows);
+  assert.equal(reportSummary(multi, { ...options, mediaAdTypes: query.mediaAdTypes }).target.cost, 2300);
+  assert.equal(reportMediaTable(report, options).rows[0].target.cost, 2300);
+});
 
 const row = (date, tab, campaignName, metrics) => ({
   date, tab, campaignName, campaign: 'WinterKids', business: 'MKT', kpi: '전환', mediaAdType: 'NV - SA', ...metrics,
@@ -88,7 +142,7 @@ test('04 구분 필터가 BY·BK의 캠페인과 같은 매체의 광고비를 �
   const kids = row('2026-12-07', '메타', 'BK_PERF_261201_Sales_conversion_MT_RTG', { cost: 150 });
   const report = { ...classifyReportSources([main], [kids], filters), skippedTabs: ['A_BY', 'A_BK'] };
   const byBrand = reportForBrand(report, 'BY');
-  const bkBrand = reportForBrand(report, 'BK');
+  const bkBrand = reportForBrand(report, 'BK', { splitBags: false });
   assert.deepEqual(reportOptions(byBrand).campaigns, ['Hima WSP']);
   assert.deepEqual(reportOptions(bkBrand).campaigns, ['WinterKids']);
   assert.deepEqual(bkBrand.skippedTabs, ['A_BK']);
