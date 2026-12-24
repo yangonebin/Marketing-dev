@@ -2,7 +2,7 @@
 
 ## 매체 원본
 
-[BY 원본 시트](https://docs.google.com/spreadsheets/d/1qkidRrX-ak8JMXH_o95m8aO5uTx9coL-dApn-uwNEIg/edit)에서 통합 RAW로 가져온 데이터를 사용한다. 통합 문서 ID는 server.js의 campaignSheet.spreadsheetId에서 관리한다.
+[BY 원본 시트](https://docs.google.com/spreadsheets/d/1qkidRrX-ak8JMXH_o95m8aO5uTx9coL-dApn-uwNEIg/edit)에서 통합 RAW로 가져온 데이터를 사용한다. [통합 RAW 및 미디어믹스](https://docs.google.com/spreadsheets/d/1AJpOzH3wc3NNxpgaJXPE5F7bshoqLM8L5B9bbadDHK4/edit)의 ID는 server.js의 campaignSheet.spreadsheetId에서 관리한다.
 
 - 원본의 네이버SA의 사본 탭은 통합 문서의 네이버SA_BY 탭에 연결된다.
 - 통합 A5001의 IMPORTRANGE 참조 범위는 네이버SA의 사본!A5001:Z9000이다. 이전 구간은 5000행에서 끝난다. 원본이 9000행을 넘기 전에 범위를 확장한다.
@@ -31,6 +31,26 @@ BK 운영 71쪽 오른쪽 두 이미지는 왼쪽부터 CRSL_Sales_O_3, CRSL_Sal
 
 ## GA 리포트
 
-GA4 탐색의 CRM은 대시보드의 PERF에 해당한다. 조회 기간에 세션 수동 캠페인 이름에 BY가 포함된 사용자 중 PERF, MKT를 각각 방문한 사용자와 두 그룹의 교집합을 구한다. 조건은 서로 다른 세션에서 충족할 수 있다. 각 그룹은 해당 사용자의 조회 기간 전체 세션을 집계한다.
+GA4 탐색의 CRM은 대시보드의 PERF에 해당한다. 선택한 BY 사업부·캠페인 조건에 맞는 수동 캠페인으로 유입된 사용자 중 PERF, MKT를 각각 방문한 사용자와 두 그룹의 교집합을 구한다. 조건은 서로 다른 세션에서 충족할 수 있다. 각 그룹은 해당 사용자의 조회 기간 전체 세션을 집계한다.
 
 User-ID를 우선 적용하며 같은 세션의 첫 로그인 이전 이벤트는 첫 로그인 ID에 연결한다. 그 외 ID가 없는 이벤트는 기기 ID를 사용한다. BigQuery 집계는 GA4 탐색 수치와 차이가 날 수 있다.
+
+## BY 사업부와 캠페인 분류
+
+- GA 리포트는 BY로 시작하는 UTM만 조회한다. MKT를 우선 분류하고 PERF 또는 _EC_가 포함되면 PERF로 집계한다. 두 사업부 모두 해당하지 않는 세션은 성과에서 제외한다.
+- Hima WSP, Stonemaster, Diafuse, Toughshield, InvisibleWhite, Skyweb에 해당하지 않는 BY 광고 UTM은 Sales로 집계한다. GA 분류식은 ga-campaign.js에서 관리한다.
+- BY_PERF_261118_ALL_conversion_MT_RTG는 Hima WSP의 PERF 메타 전환으로 분류한다. BY_MKT_261216_Hima_traffic_MT_display는 Hima WSP의 MKT 메타 트래픽에 포함한다. 매체 원본의 분류 코드는 campaign-workbook.js에 있다.
+
+## BY 게재보고 및 신규 이미지 연결
+
+- [Sales](https://docs.google.com/presentation/d/1JziKDGuZUi0LZlZEYp0N4rwQ57zNy7g8pXVD4NCnFOU/edit)
+- [InvisibleWhite](https://docs.google.com/presentation/d/1s-jPg8bTtpPxNs0Ai1SQqmTv3WrqueSUbEv_JBJNQqo/edit)
+- [Diafuse](https://docs.google.com/presentation/d/1d61VFxYv_5m21GVgGNE8XYBqZwrSkC78XeTHtVWlCkg/edit)
+- [Skyweb](https://docs.google.com/presentation/d/1NJyTW_fIx1nPQt_MOSv8NLwqjvDGrUt218mnAKWFNDk/edit)
+- [Stonemaster](https://docs.google.com/presentation/d/1k_NGT85xrqGx2eYfGsFDhUMDzo7YEiPM6LvVZcKUveM/edit)
+- [Hima WSP](https://docs.google.com/presentation/d/1lcZaWrgI47oyXOtup0JgBQ-TbZZaz3Gs1QqLnmnKzu8/edit)
+- [Toughshield](https://docs.google.com/presentation/d/1BoM2N6REsqhCwlbBxREzyxX14TTvk7Uw_QqA_tRy8OY/edit)
+
+로컬 목록에서 찾지 못하면 저장소의 기본 목록을 확인한다. 미등록 소재는 리포트 조회 시 연결된 게재보고에서 매체와 광고명, 이미지 위치를 대조한다. 후보가 충돌하면 미매칭으로 남긴다. 조회 성공 시 5분 동안 결과를 재사용한다.
+
+스톤마스터 선판매 8건은 다른 보고서의 이미지 번호와 게재 시점, 배치 순서를 근거로 추정한 매핑이다. provenance.json의 matchBasis와 slide에서 근거를 확인할 수 있다.

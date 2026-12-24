@@ -113,6 +113,30 @@ test('04 캠페인 리포트는 시트 GA 전환을 집계하고 05는 매체 �
   assert.equal(reportMediaTable(report, tableFilters).rows[0].revenue, 1000);
 });
 
+test('히마 메타 트래픽은 계획이 없어도 MKT 트래픽으로 집계한다', () => {
+  const source = row('2026-12-23', '메타', 'BY_MKT_261216_Hima_traffic_MT_display', { cost: 180613.55 });
+  const filters = { filterRows: [], campaigns: ['Sales'], mediaFilters: {} };
+  const { records } = classifyReportSources([source, { ...source, campaignName: 'BY_MKT_261216_Hima_reach_MT_display' }], [], filters);
+  const [traffic, other] = records;
+  assert.deepEqual([traffic.campaign, traffic.business, traffic.kpi, traffic.mediaAdType, traffic.cost],
+    ['Hima WSP', 'MKT', '트래픽', 'MT - 트래픽', 180613.55]);
+  assert.notEqual(other.mediaAdType, 'MT - 트래픽');
+});
+
+test('BY 261118 ALL 메타 리타겟팅만 Hima WSP로 편입한다', () => {
+  const records = [
+    row('2026-11-18', '메타', 'BY_PERF_261118_ALL_conversion_MT_RTG', { cost: 28745001 }),
+    row('2026-11-18', '메타', 'BY_PERF_261119_ALL_conversion_MT_RTG', { cost: 100 }),
+    row('2026-11-18', '메타', 'BY_EC_카탈로그_PERF_MT_conversion', { cost: 200 }),
+  ];
+  const report = classifyReportSources(records, [], { filterRows: [], campaigns: ['Sales'], mediaFilters: {} });
+  assert.deepEqual(report.records.map(r => [r.campaign, r.business, r.mediaAdType, r.cost]), [
+    ['Hima WSP', 'PERF', 'MT - 전환', 28745001],
+    ['Sales', 'PERF', 'MT - 전환', 100],
+    ['Sales', 'PERF', 'MT - 전환', 200],
+  ]);
+});
+
 test('Hima WSP를 Sales에서 분리하고 리포트 간 광고비 합계를 유지한다', () => {
   const records = [
     row('2026-12-07', '메타', 'BY_PERF_261201_Hima_conversion_MT_RTG', { cost: 350 }),

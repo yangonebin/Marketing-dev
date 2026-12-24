@@ -188,7 +188,8 @@ export function classifyReport(records, filters, { winterKidsSource = false } = 
       const [brand, , dateCode, campaignCode] = name.split('_');
       const normalizedCode = normalize(campaignCode);
       const hasCampaignCode = /^\d{6}$/.test(dateCode ?? '');
-      const isHimaWsp = !winterKidsSource && brand === 'BY' && hasCampaignCode && ['HIMA', 'HIMAWSP'].includes(normalizedCode);
+      const isHimaWsp = !winterKidsSource && brand === 'BY' && hasCampaignCode &&
+        (['HIMA', 'HIMAWSP'].includes(normalizedCode) || name === 'BY_PERF_261118_ALL_CONVERSION_MT_RTG');
       const namedCampaign = isHimaWsp ? himaWspCampaign : hasCampaignCode ? campaignsByKey.get(normalizedCode) : undefined;
       const campaign = winterKidsSource ? winterKids : (namedCampaign !== sales ? namedCampaign : undefined)
         ?? nonSalesCampaignKeys.find(([, key]) => normalizedName.includes(key))?.[0] ?? sales;
@@ -196,6 +197,7 @@ export function classifyReport(records, filters, { winterKidsSource = false } = 
       const unit = salesMedia ? 'PERF' : winterKidsSource
         ? (normalize(campaignCode) === 'WINTERKIDS' ? 'MKT' : 'PERF')
         : name.match(/(?:^|_)(MKT|PERF)(?:_|$)/)?.[1];
+      const himaTraffic = isHimaWsp && unit === 'MKT' && record.tab === '메타' && name.endsWith('_TRAFFIC_MT_DISPLAY');
       const candidates = [...plans.values()].filter(row =>
         (campaign === unclassified || row.campaign === campaign) && (!unit || row.business === unit)
         && (filters.mediaFilters[row.mediaAdType] ?? []).some(needle => name.includes(needle)));
@@ -207,8 +209,8 @@ export function classifyReport(records, filters, { winterKidsSource = false } = 
       const perfMedia = winterKidsMedia ?? himaWspMedia;
       match = {
         campaign, business: unit ?? plan?.business ?? unclassified,
-        kpi: plan?.kpi ?? (salesMedia || perfMedia ? '전환' : record.kpi),
-        mediaAdType: plan?.mediaAdType ?? salesMedia ?? perfMedia ?? `${record.tab} - ${unclassified}`,
+        kpi: plan?.kpi ?? (himaTraffic ? '트래픽' : salesMedia || perfMedia ? '전환' : record.kpi),
+        mediaAdType: plan?.mediaAdType ?? salesMedia ?? perfMedia ?? (himaTraffic ? 'MT - 트래픽' : `${record.tab} - ${unclassified}`),
       };
       mappingCache.set(sourceKey, match);
     }

@@ -60,7 +60,8 @@
       "COL_Toughshield_A": "9dd41ee3d0b5d2f4.jpg",
       "COL_Toughshield_C": "d6bc11437c76db42.jpg",
       "COL_Toughshield_G": "636f6eab84b98fff.jpg",
-      "CRSL_Toughshield_B": "00242b24872d5ee6.jpg"
+      "CRSL_Toughshield_B": "00242b24872d5ee6.jpg",
+      "IMG_Sales_A(SepPromotion)(1)": "9973a219aea1befe.png"
     }
   },
   "Diafuse": {
@@ -189,7 +190,15 @@
       "VID_Stonemaster_J": "e10508598282786f.jpg",
       "IMG_Stonemaster_G": "80a8c368634374ff.jpg",
       "IMG_Stonemaster_H": "beb7a33aaee28188.jpg",
-      "VID_NA_lightdown_A": "84e99ee0f1452caa.jpg"
+      "VID_NA_lightdown_A": "84e99ee0f1452caa.jpg",
+      "IMG_NA_lightdown_A_1": "536a534719f37981.png",
+      "IMG_NA_lightdown_A_2": "60dc6b6d8f17a928.png",
+      "IMG_NA_lightdown_A_3": "07db1b327eba1d58.png",
+      "CRSL_NA_lightdown_B": "0f366e145898b559.png",
+      "VID_NA_lightdown_B(인플루언서_임지원)": "9867940c3bae0080.png",
+      "VID_NA_lightdown_C(인플루언서_장윤빈)": "6957c207ef588136.png",
+      "VID_NA_lightdown_D(인플루언서_임지영)": "d442ceb5df3e890b.png",
+      "VID_NA_lightdown_E(인플루언서_주수민)": "7abaec0c7797d5e8.png"
     }
   },
   "Toughshield": {
@@ -320,7 +329,11 @@
       "CRSL_Sales_O_4": "9af56338e202dde4.png",
       "VID_Sales_SOD": "f7a5ad5e91b6565f.png",
       "IMG_Sales_BAG_2": "6101d5c8ab163592.png",
-      "IMG_Sales_BAG_3": "8d0d1837f2c903fb.png"
+      "IMG_Sales_BAG_3": "8d0d1837f2c903fb.png",
+      "VID_Kids_Bag_ugc_pop1": "d8115afd66310b84.png",
+      "VID_Kids_Bag_ugc_pop2": "5c6dc1ce0ebdee26.png",
+      "VID_Sales_bag_ugc_pop2": "5c6dc1ce0ebdee26.png",
+      "VID_Sales_bag_ugc_pop1": "d8115afd66310b84.png"
     },
     "유튜브": {
       "VID_WinterKids_A(30s)": "7b66205e1464bb0b.png",

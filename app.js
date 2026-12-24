@@ -1,3 +1,4 @@
+import { gaCampaignNames } from './ga-campaign.js';
 import { getMetricPeriodChange } from './metrics.js';
 import { getAvailableBusinesses, getAvailableMedia } from './campaign-filters.js';
 import { getCalendarMonth, getCalendarProgress, getComparisonDateRange, getOperationDate, getSelectedCampaignPeriod } from './date-ranges.js';
@@ -493,6 +494,8 @@ function withMediaRates(row) {
     cpo: mediaRatio(cost, purchases),
     cvr: mediaRatio(purchases, clicks, 100),
     roas: mediaRatio(revenue, cost, 100),
+    gaCpo: mediaRatio(cost, gaPurchases),
+    gaCvr: mediaRatio(gaPurchases, clicks, 100),
     gaRoas: mediaRatio(gaRevenue, cost, 100),
   };
 }
@@ -510,6 +513,8 @@ function prependDailyTotal(body, cells) {
 }
 
 async function loadCampaignMediaTable() {
+  breakdownReady = false;
+  renderMediaBreakdown();
   const { tables, singleBusiness, daily } = updateDailyPerformanceLayout();
   const tableBody = document.querySelector('#campaign-media-detail-body');
   const campaign = document.querySelector('#campaign-select').value;
@@ -672,6 +677,8 @@ async function loadCampaignMediaTable() {
       const period = `${operationDate(row.operationStart)}–${operationDate(row.operationEnd)}`;
       return `<tr class="media-result-row media-drilldown-row ${groupStart ? 'attribute-group-start' : ''} ${inactive ? 'media-inactive-row' : ''}" data-business="${escapeHtml(row.business)}" data-kpi="${escapeHtml(row.kpi)}" data-media-ad-type="${escapeHtml(row.mediaAdType)}" tabindex="0" aria-label="${escapeHtml(row.media)} 일자별 상세 보기">${businessCell(row)}<td><span class="media-attribute-badge kpi-${kpiClasses[row.kpi] ?? 'other'}">${escapeHtml(row.kpi || '-')}</span></td><td>${escapeHtml(row.platform)}</td><td><strong>${escapeHtml(row.media)}</strong></td><td>${escapeHtml(period)}</td>${metricCells(row)}</tr>`;
     }).join('');
+    breakdownReady = splitConversions && !daily;
+    renderMediaBreakdown();
     tableBody.innerHTML = totalRows + detailRows;
   } catch (error) {
     if (requestId !== campaignMediaTableRequestId) return;
@@ -875,6 +882,95 @@ mediaPeriodButtons.forEach(button => button.addEventListener('click', () => {
   mediaPeriod = button.dataset.mediaPeriod;
   renderDailyMediaPerformance(mediaPeriodSource, mediaPeriodStart);
 }));
+
+const breakdownBar = document.querySelector('#media-breakdown-controls');
+const breakdownWrap = document.querySelector('#media-breakdown-wrap');
+const overviewWrap = document.querySelector('#campaign-media-performance-wrap');
+const breakdownUnits = { all: '전체', monthly: '월별', weekly: '주별', daily: '일별' };
+let breakdownUnit = 'all';
+let breakdownReady = false;
+const collapsedMedia = new Set();
+
+function mediaBreakdown(rows, unit) {
+  const groups = new Map();
+  const total = { ...blankMediaTotals };
+  for (const row of rows) {
+    const name = row.mediaAdType;
+    if (!groups.has(name)) groups.set(name, { total: { ...blankMediaTotals }, periods: new Map() });
+    const group = groups.get(name);
+    const key = mediaPeriodKey(row.metricDate, unit);
+    if (!group.periods.has(key)) group.periods.set(key, { ...blankMediaTotals });
+    addMediaTotals(group.periods.get(key), row);
+    addMediaTotals(group.total, row);
+    addMediaTotals(total, row);
+  }
+  return { groups, total };
+}
+
+function renderMediaBreakdown() {
+  const expanded = breakdownUnit !== 'all';
+  breakdownBar.hidden = !breakdownReady;
+  breakdownWrap.hidden = !breakdownReady || !expanded;
+  if (!breakdownReady) return;
+  overviewWrap.hidden = expanded;
+  for (const button of breakdownBar.querySelectorAll('[data-breakdown-unit]')) {
+    const active = button.dataset.breakdownUnit === breakdownUnit;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
+  }
+  breakdownBar.querySelector('.breakdown-actions').hidden = !expanded;
+  if (!expanded) return;
+  const ga = [gaConversionColumns[0], gaConversionColumns[1], ['gaCpo', 'CPO'], ['gaCvr', 'CVR', 2], gaConversionColumns[2]];
+  const columns = [...mediaColumns, ...purchaseColumns, ...ga];
+  const cells = row => mediaMetricCells(columns, withMediaRates(row));
+  const { groups, total } = mediaBreakdown(latestMediaDailyRows, breakdownUnit);
+  const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+  const label = key => {
+    if (breakdownUnit === 'monthly') return key.replace('-', '년 ') + '월' + (today.startsWith(key) ? ' · 진행 중' : '');
+    return breakdownUnit === 'weekly' ? key + ' 주' : key;
+  };
+  const headers = columns.map(([, title]) => '<th scope="col">' + title + '</th>').join('');
+  const head = '<thead><tr class="media-group-head"><th colspan="2" class="attribute-group">선택 기간 실적</th>'
+    + '<th colspan="9" class="media-metric-group">매체 데이터</th><th colspan="5" class="purchase-group">매체 구매</th>'
+    + '<th colspan="5" class="ga-conversion-group">GA 구매</th></tr><tr><th>매체</th><th>기간</th>' + headers + '</tr></thead>';
+  const parts = [];
+  const seen = new Set();
+  for (const detail of latestMediaDetailRows) {
+    const name = detail.mediaAdType;
+    const group = groups.get(name);
+    if (!group || seen.has(name)) continue;
+    seen.add(name);
+    const open = !collapsedMedia.has(name);
+    const title = escapeHtml(detail.platform && detail.platform !== detail.media ? detail.platform + ' · ' + detail.media : detail.media || name);
+    const button = '<button type="button" data-toggle-media="' + escapeHtml(name) + '" aria-expanded="' + open + '">' + title + '</button>';
+    const rows = open ? [...group.periods.keys()].sort().map(key =>
+      '<tr class="media-result-row"><td>' + title + '</td><td>' + escapeHtml(label(key)) + '</td>' + cells(group.periods.get(key)) + '</tr>').join('') : '';
+    parts.push('<tbody><tr class="media-result-row breakdown-sum"><td>' + button + '</td><td>합계</td>' + cells(group.total) + '</tr>' + rows + '</tbody>');
+  }
+  const summary = '<tbody><tr class="media-result-row media-total-row"><td>전체 매체</td><td>합계</td>' + cells(total) + '</tr></tbody>';
+  breakdownWrap.innerHTML = parts.length ? '<table class="media-detail-table" aria-label="매체별 ' + breakdownUnits[breakdownUnit]
+    + ' 실적">' + head + summary + parts.join('') + '</table>' : '<p class="empty-state">선택한 기간에 매체 실적이 없습니다.</p>';
+}
+
+breakdownBar.addEventListener('click', event => {
+  const button = event.target.closest('button');
+  if (!button) return;
+  if (button.dataset.breakdownUnit) breakdownUnit = button.dataset.breakdownUnit;
+  else {
+    collapsedMedia.clear();
+    if (button.dataset.fold === 'close') latestMediaDailyRows.forEach(row => collapsedMedia.add(row.mediaAdType));
+  }
+  renderMediaBreakdown();
+});
+breakdownWrap.addEventListener('click', event => {
+  const button = event.target.closest('[data-toggle-media]');
+  if (!button) return;
+  const name = button.dataset.toggleMedia;
+  if (collapsedMedia.has(name)) collapsedMedia.delete(name);
+  else collapsedMedia.add(name);
+  renderMediaBreakdown();
+  [...breakdownWrap.querySelectorAll('button')].find(item => item.dataset.toggleMedia === name)?.focus({ preventScroll: true });
+});
 
 function mediaPeriodKey(date, unit) {
   if (unit === 'monthly') return date.slice(0, 7);
@@ -1435,6 +1531,10 @@ function updateDailyPerformanceLayout(hash = window.location.hash) {
   document.querySelector('.performance-progress-row').hidden = daily;
   document.querySelector('.media-weekly-panel').hidden = daily;
   document.querySelector('#campaign-daily-section-number').textContent = `${daily ? '02' : '03'} · DAILY MEDIA PERFORMANCE`;
+  if (!isPrimaryReport(hash)) {
+    breakdownReady = false;
+    renderMediaBreakdown();
+  }
   document.querySelector('#campaign-media-performance-wrap').hidden = singleBusiness;
   document.querySelector('#mkt-daily-period-controls').hidden = !tables.length;
   document.querySelector('#by-board-add').textContent = tables.length ? '데일리리포트 작성' : '글 작성';
@@ -1596,7 +1696,9 @@ function showReportView(hash = currentReportRoute()) {
   const pageHeader = document.querySelector('.page-header');
   pageHeader.querySelector(':scope > div:first-child').hidden = true;
   document.querySelector('#campaign-global-filter').hidden = !campaignMode;
-  document.querySelector('#ga-business-filter').hidden = !gaReportMode;
+  for (const id of ['ga-business-filter','ga-campaign-filter']) {
+    document.getElementById(id).hidden = !gaReportMode;
+  }
   updateCampaignPeriodControls(campaignMode, testMode, activeCampaignTab());
   pageHeader.classList.toggle('campaign-period-header', campaignMode || gaReportMode);
   pageHeader.classList.toggle('campaign-overview-header', (campaignMode && !testMode) || gaReportMode);
@@ -2381,6 +2483,19 @@ const saveCampaignReportTab = tab => {
 };
 const campaignBrandSelect = document.querySelector('#campaign-brand');
 const gaBusinessSelect = document.querySelector('#ga-business');
+const gaReportBrand = 'BY';
+const gaCampaign = document.querySelector('#ga-campaign');
+function gaSelection() {
+  return {brand:gaReportBrand, business:gaBusinessSelect.value, campaign:gaCampaign.value};
+}
+function updateGaCampaigns() {
+  const previous = gaCampaign.value;
+  const names = gaCampaignNames(gaReportBrand);
+  gaCampaign.replaceChildren(new Option('전체 캠페인','all'), ...names.map(name=>new Option(name,name)));
+  gaCampaign.value = names.includes(previous) ? previous : 'all';
+  gaCampaign.disabled = !names.length;
+}
+updateGaCampaigns();
 let selectedPreset = 'yesterday';
 let customCampaignComparison = false;
 let campaignPeriodDraft;
@@ -2572,13 +2687,19 @@ async function renderMediaProductReport() {
 }
 
 async function renderGaSessionSegments(requestId) {
+  const selection = gaSelection();
+  const filtered = selection.business !== 'all' || selection.campaign !== 'all';
+  document.querySelector('#ga-session-segments-title').textContent = filtered ? 'BY 선택 조건 사용자 세션 비교' : 'BY 세션 비교';
+  document.querySelector('#ga-segment-scope').textContent = (filtered
+    ? '선택한 조건에 맞는 BY 수동 캠페인으로 유입된 사용자'
+    : 'BY 수동 캠페인으로 유입된 사용자') + '의 조회 기간 내 전체 세션을 비교합니다. 각 조건은 서로 다른 세션에서 충족해도 됩니다.';
   const status = document.querySelector('#ga-session-segments-status');
   const body = document.querySelector('#ga-session-segments-body');
   status.textContent = '데이터를 불러오는 중…';
   body.replaceChildren();
   const finishLoading = beginReportLoad('ga-session-segments', 1);
   try {
-    const query = new URLSearchParams({ start: startDate.value, end: endDate.value });
+    const query = new URLSearchParams({ ...selection, start: startDate.value, end: endDate.value });
     const { segments, currencyCode } = await finishLoading.track(
       fetchReportData(`/api/ga-session-segments?${query}`, 'GA4 세션 데이터를 불러오지 못했습니다.'),
     );
@@ -2617,7 +2738,7 @@ async function renderGaReport() {
   kpis.innerHTML = chart.innerHTML = campaignRanking.innerHTML = '<p class="empty-state">GA 데이터를 불러오는 중…</p>';
   tableBody.innerHTML = '<tr><td colspan="9" class="empty-state">데이터를 불러오는 중…</td></tr>';
   detailTableBody.innerHTML = '<tr><td colspan="10" class="empty-state">데이터를 불러오는 중…</td></tr>';
-  const query = (start, end) => new URLSearchParams({ business: gaBusinessSelect.value, revenueSource: 'ga4', start, end });
+  const query = (start, end) => new URLSearchParams({ ...gaSelection(), revenueSource: 'ga4', start, end });
   const finishLoading = beginReportLoad('ga-report', 3);
   void renderGaSessionSegments(requestId);
   try {
@@ -2968,7 +3089,7 @@ document.querySelectorAll('[data-media-product-media]').forEach(button => button
   document.querySelectorAll('[data-media-product-media]').forEach(item => item.classList.toggle('active', item === button));
   renderMediaProductReport();
 }));
-gaBusinessSelect.addEventListener('change', () => {
+for (const select of [gaBusinessSelect,gaCampaign]) select.addEventListener('change', () => {
   closePeriodPicker();
   renderGaReport();
 });
@@ -3027,3 +3148,64 @@ applyPeriod();
 updateCampaignDrilldown();
 showCampaignTab(readCampaignReportTab(), { load: false, persist: false });
 showReportView();
+
+const allExport = document.querySelector('#export-tables');
+const exportStatus = document.querySelector('#export-status');
+const tableExports = [];
+for (const wrap of document.querySelectorAll('.table-wrap')) {
+  if (!wrap.querySelector('table') && wrap.id !== 'media-breakdown-wrap') continue;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'table-export';
+  button.hidden = true;
+  wrap.before(button);
+  button.addEventListener('click', () => exportReport(button, wrap.querySelector('table')));
+  tableExports.push({wrap, button});
+}
+
+function refreshExports() {
+  let count = 0;
+  for (const {wrap, button} of tableExports) {
+    const table = wrap.querySelector('table');
+    const valid = table?.getClientRects().length && table.querySelector('tbody tr') && !table.querySelector('tbody .empty-state');
+    button.hidden = !valid;
+    if (!valid) continue;
+    if (table.closest('main')) count++;
+    const title = table.getAttribute('aria-label') || document.getElementById(table.getAttribute('aria-labelledby'))?.innerText
+      || wrap.closest('article,section')?.querySelector('h2,h3')?.innerText || '이 표';
+    const label = '↓ ' + title + ' 엑셀' + (table.matches('.sales-creative-table') ? ' (이미지 포함)' : '');
+    if (button.textContent !== label) button.textContent = label;
+  }
+  allExport.parentElement.hidden = !count;
+  allExport.textContent = '↓ 전체 엑셀 다운로드 · 표 ' + count + '개';
+}
+let pendingExportRefresh = false;
+const exportObserver = new MutationObserver(() => {
+  if (pendingExportRefresh) return;
+  pendingExportRefresh = true;
+  requestAnimationFrame(() => {
+    pendingExportRefresh = false;
+    refreshExports();
+  });
+});
+for (const root of document.querySelectorAll('.report-view, dialog')) {
+  exportObserver.observe(root, {subtree:true, childList:true, attributes:true, attributeFilter:['hidden','open','class']});
+}
+refreshExports();
+allExport.addEventListener('click', () => exportReport(allExport));
+let exportTimer;
+async function exportReport(button, table) {
+  if (button !== allExport && !table) return;
+  button.disabled = true;
+  clearTimeout(exportTimer);
+  exportStatus.textContent = '엑셀 파일 생성 중…';
+  try {
+    const { downloadTables } = await import('./report-export.js');
+    exportStatus.textContent = await downloadTables(table);
+  } catch {
+    exportStatus.textContent = '파일 생성에 실패했습니다. 다시 시도해 주세요.';
+  } finally {
+    button.disabled = false;
+    exportTimer = setTimeout(() => { exportStatus.textContent = ''; }, 5000);
+  }
+}

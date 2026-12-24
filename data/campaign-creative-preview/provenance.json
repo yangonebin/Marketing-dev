@@ -2272,5 +2272,148 @@
     "sourceUrl": "https://docs.google.com/presentation/d/1GsGFf0HZq88eny7B73q2gBIC4MRbDLb88myHuJ1fThk/edit",
     "relationship": "rId5",
     "matchBasis": "User confirmed after date and placement review"
+  },
+  {
+    "campaign": "WinterKids",
+    "channel": "메타",
+    "adName": "VID_Kids_Bag_ugc_pop1",
+    "slide": 6,
+    "label": "VID_Kids_Bag_ugc_pop1",
+    "image": "d8115afd66310b84.png",
+    "sourceUrl": "https://docs.google.com/presentation/d/1L7Eit3nFS1z3xKGyVBdSYu0K6R6EWjh7nUu1rWs9Tgo/edit",
+    "relationship": "rId4",
+    "matchBasis": "Exact ad name below image on lower-grade Meta slide"
+  },
+  {
+    "campaign": "WinterKids",
+    "channel": "메타",
+    "adName": "VID_Kids_Bag_ugc_pop2",
+    "slide": 6,
+    "label": "VID_Kids_Bag_ugc_pop2",
+    "image": "5c6dc1ce0ebdee26.png",
+    "sourceUrl": "https://docs.google.com/presentation/d/1L7Eit3nFS1z3xKGyVBdSYu0K6R6EWjh7nUu1rWs9Tgo/edit",
+    "relationship": "rId3",
+    "matchBasis": "Exact ad name below image on lower-grade Meta slide"
+  },
+  {
+    "campaign": "WinterKids",
+    "channel": "메타",
+    "adName": "VID_Sales_bag_ugc_pop2",
+    "slide": 80,
+    "label": "VID_Sales_bag_ugc_pop2",
+    "image": "5c6dc1ce0ebdee26.png",
+    "sourceUrl": "https://docs.google.com/presentation/d/1GsGFf0HZq88eny7B73q2gBIC4MRbDLb88myHuJ1fThk/edit",
+    "relationship": "rId3",
+    "matchBasis": "Exact Meta slide label"
+  },
+  {
+    "campaign": "WinterKids",
+    "channel": "메타",
+    "adName": "VID_Sales_bag_ugc_pop1",
+    "slide": 80,
+    "label": "VID_Sales_bag_ugc_pop1",
+    "image": "d8115afd66310b84.png",
+    "sourceUrl": "https://docs.google.com/presentation/d/1GsGFf0HZq88eny7B73q2gBIC4MRbDLb88myHuJ1fThk/edit",
+    "relationship": "rId4",
+    "matchBasis": "Exact Meta slide label"
+  },
+  {
+    "campaign": "Sales",
+    "channel": "메타",
+    "adName": "IMG_Sales_A(SepPromotion)(1)",
+    "slide": 17,
+    "label": "IMG_Sales_A(SepPromotion)",
+    "image": "9973a219aea1befe.png",
+    "sourceUrl": "https://docs.google.com/presentation/d/1JziKDGuZUi0LZlZEYp0N4rwQ57zNy7g8pXVD4NCnFOU/edit",
+    "relationship": "rId6",
+    "matchBasis": "Duplicate suffix, matching original preview hash and Nov 6 end date"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "IMG_NA_lightdown_A_1",
+    "slide": 53,
+    "label": "",
+    "image": "536a534719f37981.png",
+    "sourceUrl": "https://docs.google.com/presentation/d/1k_NGT85xrqGx2eYfGsFDhUMDzo7YEiPM6LvVZcKUveM/edit",
+    "relationship": "rId3",
+    "matchBasis": "Pre-drop static #1 identified by Sales slide 59 IMG_1"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "IMG_NA_lightdown_A_2",
+    "slide": 53,
+    "label": "",
+    "image": "60dc6b6d8f17a928.png",
+    "sourceUrl": "https://docs.google.com/presentation/d/1k_NGT85xrqGx2eYfGsFDhUMDzo7YEiPM6LvVZcKUveM/edit",
+    "relationship": "rId3",
+    "matchBasis": "Pre-drop static #2 identified by Sales slide 59 IMG_2"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "IMG_NA_lightdown_A_3",
+    "slide": 53,
+    "label": "",
+    "image": "07db1b327eba1d58.png",
+    "sourceUrl": "https://docs.google.com/presentation/d/1k_NGT85xrqGx2eYfGsFDhUMDzo7YEiPM6LvVZcKUveM/edit",
+    "relationship": "rId3",
+    "matchBasis": "Pre-drop static #3 identified by Sales slide 59 IMG_3"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "CRSL_NA_lightdown_B",
+    "slide": 55,
+    "label": "",
+    "image": "0f366e145898b559.png",
+    "sourceUrl": "https://docs.google.com/presentation/d/1k_NGT85xrqGx2eYfGsFDhUMDzo7YEiPM6LvVZcKUveM/edit",
+    "relationship": "rId3",
+    "matchBasis": "Only additional pre-drop carousel after original two; Aug 7 start"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "VID_NA_lightdown_B(인플루언서_임지원)",
+    "slide": 56,
+    "label": "",
+    "image": "9867940c3bae0080.png",
+    "sourceUrl": "https://docs.google.com/presentation/d/1k_NGT85xrqGx2eYfGsFDhUMDzo7YEiPM6LvVZcKUveM/edit",
+    "relationship": "rId3",
+    "matchBasis": "Inferred from pre-drop influencer order and start cohorts; Sales slides 44,57,58 videos 1"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "VID_NA_lightdown_C(인플루언서_장윤빈)",
+    "slide": 56,
+    "label": "",
+    "image": "6957c207ef588136.png",
+    "sourceUrl": "https://docs.google.com/presentation/d/1k_NGT85xrqGx2eYfGsFDhUMDzo7YEiPM6LvVZcKUveM/edit",
+    "relationship": "rId4",
+    "matchBasis": "Inferred from pre-drop influencer order and start cohorts; Sales slides 44,57,58 videos 2"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "VID_NA_lightdown_D(인플루언서_임지영)",
+    "slide": 56,
+    "label": "",
+    "image": "d442ceb5df3e890b.png",
+    "sourceUrl": "https://docs.google.com/presentation/d/1k_NGT85xrqGx2eYfGsFDhUMDzo7YEiPM6LvVZcKUveM/edit",
+    "relationship": "rId8",
+    "matchBasis": "Inferred from pre-drop influencer order and start cohorts; Sales slides 44,57,58 videos 3"
+  },
+  {
+    "campaign": "Stonemaster",
+    "channel": "메타",
+    "adName": "VID_NA_lightdown_E(인플루언서_주수민)",
+    "slide": 56,
+    "label": "",
+    "image": "7abaec0c7797d5e8.png",
+    "sourceUrl": "https://docs.google.com/presentation/d/1k_NGT85xrqGx2eYfGsFDhUMDzo7YEiPM6LvVZcKUveM/edit",
+    "relationship": "rId9",
+    "matchBasis": "Inferred from pre-drop influencer order and start cohorts; Sales slides 44,57,58 videos 4"
   }
 ]
