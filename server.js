@@ -1,8 +1,9 @@
+import { performanceReview } from './performance-review.js';
 import { gaScope } from './ga-campaign.js';
 import { createPreviewLookup } from './preview-deck.js';
 import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { getAvailableMedia, parseHistoryRows, parseMediaMixRows, parseMediaMixTable, selectMediaMixColumns } from './campaign-filters.js';
+import { getAvailableMedia, parseHistoryRows, parseMediaMixRows, parseMediaMixTable, selectMixMonth, selectMediaMixColumns } from './campaign-filters.js';
 import { extname, join, normalize } from 'node:path';
 import { randomUUID, sign } from 'node:crypto';
 import { getCampaignYoy } from './campaign-yoy.js';
@@ -605,6 +606,73 @@ const server = createServer(async (request, response) => {
     json(405, { error: '허용되지 않은 요청입니다.' });
     return;
   }
+  if (pathname === '/api/performance-review') {
+    const params = new URL(request.url, 'http://localhost').searchParams;
+    const month = params.get('month');
+    const brand = params.get('brand');
+    if (request.method !== 'GET') return json(405, {});
+    if (!/^20\d{2}-(0[1-9]|1[012])$/.test(month) || !['BY','BK','all'].includes(brand)) return json(400, {});
+    try {
+      const source = await getWorkbookCampaignReport(await getCampaignFilters());
+      const reports = (brand === 'all' ? ['BY','BK'] : [brand]).map(key => reportForBrand(source,key));
+      return json(200, performanceReview(reports, month, reportYesterday()));
+    } catch {
+      return json(502, {error:'리포트 원본 데이터를 불러오지 못했습니다'});
+    }
+  }
+  const importingHistory = pathname === '/api/work-history/import';
+  if (pathname === '/api/work-history' || importingHistory) {
+    if (importingHistory && auth.user(request) !== 'emnet') return json(403, { error: '이엠넷 계정만 업로드할 수 있습니다.' });
+    if (importingHistory && request.method !== 'POST') return json(405, {});
+    const file = join(creativeDataRoot, 'work-history.json');
+    const method = request.method;
+    if (!['GET', 'POST', 'PUT', 'DELETE'].includes(method)) return json(405, {});
+    let body;
+    if (method !== 'GET') {
+      try { body = await readJsonBody(request, importingHistory ? 2000000 : 40000); }
+      catch { return json(400, { error: '입력 내용을 확인해 주세요.' }); }
+      if (!body || typeof body !== 'object') return json(400, {});
+    }
+    try {
+      const items = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : [];
+      if (method === 'GET') return json(200, items);
+      const beforeCount = items.length;
+      const index = items.findIndex(item => item.id === body.id);
+      if (method !== 'POST' && (index < 0 || items[index].version !== body.version)) {
+        return json(409, { error: '다른 곳에서 변경된 업무입니다. 새로고침 후 다시 시도해 주세요.' });
+      }
+      if (method === 'DELETE') items.splice(index, 1);
+      else {
+        const records = importingHistory ? body.records : [body];
+        if (!Array.isArray(records) || !records.length || records.length > 100) {
+          return json(400, { error: '한 번에 1~100건까지 등록할 수 있습니다.' });
+        }
+        const additions = [];
+        for (const record of records) {
+          const { date, stage, due, subject, memo } = record ?? {};
+          const brand = record?.brand ?? (method === 'PUT' ? items[index].brand : undefined);
+          if (brand !== undefined && !['공통','BY','BK'].includes(brand)) return json(400, { error: '브랜드를 확인해 주세요.' });
+          if (typeof date !== 'string' || !isCalendarDate(date) || typeof due !== 'string' ||
+              (due && !isCalendarDate(due)) || !['요청', '완료', '추후 확인'].includes(stage) ||
+              typeof subject !== 'string' || !subject.trim() || subject.length > 120 ||
+              typeof memo !== 'string' || memo.length > 5000) {
+            return json(400, { error: '업무일, 상태, 제목과 메모를 확인해 주세요.' });
+          }
+          const item = { id: method === 'POST' ? randomUUID() : body.id, version: randomUUID(),
+            brand, date, stage, due, subject: subject.trim(), memo: memo.trim() };
+          if (importingHistory && [...items, ...additions].some(row => row.date === date && row.memo === item.memo)) continue;
+          if (method === 'POST') additions.push(item);
+          else items[index] = item;
+        }
+        items.unshift(...additions);
+      }
+      mkdirSync(creativeDataRoot, { recursive: true });
+      writeFileSync(file + '.tmp', JSON.stringify(items), 'utf8');
+      renameSync(file + '.tmp', file);
+      if (importingHistory) return json(200, {items, added:items.length - beforeCount});
+      return json(200, items);
+    } catch { return json(500, { error: '업무 기록을 읽거나 저장하지 못했습니다.' }); }
+  }
   const dailyReportFile = dailyReportFiles.get(pathname);
   if (dailyReportFile) {
     const method = request.method;
@@ -774,7 +842,7 @@ const server = createServer(async (request, response) => {
   }
   if (pathname === '/api/account') {
     const user = auth.user(request);
-    if (request.method === 'GET') { json(200, { username: accounts.find(user)?.username }); return; }
+    if (request.method === 'GET') { json(200, { username: accounts.find(user)?.username, canImportHistory: user === 'emnet' }); return; }
     if (request.method !== 'POST') { json(405, { error: '허용되지 않은 요청입니다.' }); return; }
     if (!auth.allowed(request.socket.remoteAddress)) { json(429, { error: '잠시 후 다시 시도해 주세요.' }); return; }
     try {
@@ -1178,7 +1246,9 @@ const server = createServer(async (request, response) => {
       const mediaColumn = table.headers.indexOf('Media - AD Type');
       const campaigns = ['BY', 'BK'].includes(brand)
         ? new Set(reportOptions(reportForBrand(await getWorkbookCampaignReport(filters), brand, { splitBags: false })).campaigns) : null;
-      const rows = table.rows.filter(row => (campaign === 'all' || row.campaign === campaign)
+      const reference = url.searchParams.get('end');
+      const plans = selectMixMonth(table, isCalendarDate(reference) ? reference : null);
+      const rows = plans.filter(row => (campaign === 'all' || row.campaign === campaign)
         && (!campaigns || campaigns.has(row.campaign))
         && (business === 'all' || row.values[businessColumn] === business)
         && (!mediaAdTypes || mediaAdTypes.has(row.values[mediaColumn]))).map(row => row.values);
@@ -1234,7 +1304,7 @@ const server = createServer(async (request, response) => {
   }
   const requestedPath = pathname === '/' ? 'index.html' : pathname === '/login' ? 'login.html' : pathname.slice(1);
   const publicAssets = /^assets\/[a-zA-Z0-9_-]+\.(png|jpg|jpeg|svg|webp|gif)$/.test(requestedPath);
-  const frontendFiles = new Set(['index.html', 'login.html', 'styles.css', 'account.css', 'account.js', 'app.js', 'metrics.js', 'campaign-filters.js', 'date-ranges.js', 'campaign-chat.js', 'ga-campaign.js', 'report-export.js', 'node_modules/fflate/esm/browser.js', 'by-daily-board.js']);
+  const frontendFiles = new Set(['index.html', 'login.html', 'styles.css', 'account.css', 'account.js', 'app.js', 'work-history.js', 'metrics.js', 'campaign-filters.js', 'date-ranges.js', 'campaign-chat.js', 'ga-campaign.js', 'report-export.js', 'node_modules/fflate/esm/browser.js', 'by-daily-board.js']);
   if (!frontendFiles.has(requestedPath) && !publicAssets) { response.writeHead(404); response.end('Not found'); return; }
   const filePath = normalize(join(root, requestedPath));
 

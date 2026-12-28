@@ -1,3 +1,4 @@
+import { loadHistory } from './work-history.js';
 import { gaCampaignNames } from './ga-campaign.js';
 import { getMetricPeriodChange } from './metrics.js';
 import { getAvailableBusinesses, getAvailableMedia } from './campaign-filters.js';
@@ -1630,7 +1631,7 @@ function updateCampaignPeriodControls(campaignMode, testMode, tab) {
 
 function currentReportRoute() {
   const hash = window.location.hash;
-  if (isPrimaryReport(hash) || isGaReport(hash)) return hash;
+  if (isPrimaryReport(hash) || isGaReport(hash) || hash === '#work-history') return hash;
   window.history.replaceState(null, '', '#report-summary');
   return '#report-summary';
 }
@@ -1697,11 +1698,18 @@ function showReportView(hash = currentReportRoute()) {
   }
   const mediaProductMode = isMediaProductReport(hash);
   const gaReportMode = isGaReport(hash);
-  document.querySelector('#overview-view').hidden = campaignMode || mediaProductMode || gaReportMode;
+  const historyMode = hash === '#work-history';
+  document.querySelector('#work-history').hidden = !historyMode;
+  if (historyMode) loadHistory();
+  document.querySelector('#overview-view').hidden = campaignMode || mediaProductMode || gaReportMode || historyMode;
   document.querySelector('#media-product-report').hidden = !mediaProductMode;
   document.querySelector('#ga-report').hidden = !gaReportMode;
   report.hidden = !campaignMode;
+  const downloads = document.querySelector('.report-export-bar');
+  if (campaignMode) report.querySelector('.report-tabs').append(downloads);
+  else document.querySelector('#export-status').before(downloads);
   const pageHeader = document.querySelector('.page-header');
+  pageHeader.hidden = historyMode;
   pageHeader.querySelector(':scope > div:first-child').hidden = true;
   document.querySelector('#campaign-global-filter').hidden = !campaignMode;
   for (const id of ['ga-business-filter','ga-campaign-filter']) {
@@ -2301,7 +2309,10 @@ async function loadCampaignMediaMix() {
   const campaignPeriod = appliedMediaPeriod?.preset === 'campaign' ? appliedMediaPeriod : null;
   const finishLoading = beginReportLoad('media-mix');
   try {
-    const response = await fetch(`/api/campaign-media-mix?${campaignFilterParams()}`, { headers: { Accept: 'application/json' } });
+    const params = campaignFilterParams();
+    const reference = appliedMediaPeriod?.end || endDate.value;
+    if (reference && !isTestReport()) params.set('end', reference);
+    const response = await fetch(`/api/campaign-media-mix?${params}`, { headers: { Accept: 'application/json' } });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || '미디어믹스를 불러오지 못했습니다.');
     if (requestId !== campaignMixRequestId) return;
@@ -3176,7 +3187,7 @@ function refreshExports() {
   for (const {wrap, button} of tableExports) {
     const table = wrap.querySelector('table');
     const valid = table?.getClientRects().length && table.querySelector('tbody tr') && !table.querySelector('tbody .empty-state');
-    button.hidden = !valid;
+    if (button.hidden === Boolean(valid)) button.hidden = !valid;
     if (!valid) continue;
     if (table.closest('main')) count++;
     const title = table.getAttribute('aria-label') || document.getElementById(table.getAttribute('aria-labelledby'))?.innerText
@@ -3184,8 +3195,12 @@ function refreshExports() {
     const label = '↓ ' + title + ' 엑셀' + (table.matches('.sales-creative-table') ? ' (이미지 포함)' : '');
     if (button.textContent !== label) button.textContent = label;
   }
-  allExport.parentElement.hidden = !count;
-  allExport.textContent = '↓ 전체 엑셀 다운로드 · 표 ' + count + '개';
+  const label = '↓ 전체 엑셀 다운로드 · 표 ' + count + '개';
+  if (allExport.textContent !== label) allExport.textContent = label;
+  if (allExport.parentElement.hidden !== !count) {
+    allExport.parentElement.hidden = !count;
+    updateCampaignStickyOffsets();
+  }
 }
 let pendingExportRefresh = false;
 const exportObserver = new MutationObserver(() => {

@@ -24,6 +24,7 @@
           <a href="#report-daily"><span>05</span>BY 데일리리포트</a>
           <a href="#report-daily-bk"><span>06</span>BK 데일리리포트</a>
           <a href="#ga-report"><span>07</span>GA 리포트</a>
+          <a href="#work-history"><span>08</span>업무 히스토리</a>
         </nav>
 
         <div class="sidebar-status">
@@ -116,6 +117,71 @@
         </div>
         <div id="export-status" role="status"></div>
 
+        <section id="work-history" hidden>
+          <div class="work-row">
+            <div><p class="eyebrow">WORK HISTORY</p><h1>업무 히스토리</h1></div>
+            <button class="work-primary" id="work-add">＋ 업무 등록</button>
+            <button id="work-upload" hidden>카톡 TXT 업로드</button>
+            <input id="work-file" type="file" accept=".txt" hidden>
+          </div>
+          <div class="work-row" id="work-brands" role="group" aria-label="브랜드">
+            <button aria-pressed="true">통합</button><button aria-pressed="false">BY</button><button aria-pressed="false">BK</button>
+            <select id="work-range" aria-label="조회 월"><option value="">전체 기간</option></select>
+          </div>
+          <div class="work-checks">
+            <details id="work-review">
+              <summary>주요 점검 사항</summary>
+              <div id="review-results"></div>
+            </details>
+            <details id="work-media-review">
+              <summary>매체 점검 사항</summary>
+              <div id="review-performance" role="status"></div>
+            </details>
+          </div>
+          <div class="work-row" id="work-filters"></div>
+          <div class="work-row">
+            <input type="search" id="work-search" placeholder="제목·대화 내용 검색" aria-label="업무 검색">
+            <button id="work-today">오늘</button><button id="work-reset">초기화</button>
+          </div>
+          <div class="work-layout">
+            <aside id="work-calendar" aria-label="월간 업무 달력">
+              <div class="work-row">
+                <button id="work-prev" aria-label="이전 달">‹</button>
+                <strong id="work-month" aria-live="polite"></strong>
+                <button id="work-next" aria-label="다음 달">›</button>
+              </div>
+              <div id="work-grid"></div>
+              <button id="work-all">전체 날짜</button>
+            </aside>
+            <div id="work-list" aria-live="polite"></div>
+          </div>
+          <dialog aria-labelledby="work-heading">
+            <form>
+              <h2 id="work-heading">업무 등록</h2>
+              <label>업무일<input name="date" type="date" required></label>
+              <label>브랜드<select name="brand"><option>공통</option><option>BY</option><option>BK</option></select></label>
+              <label>상태<select name="stage"><option>요청</option><option>추후 확인</option><option>완료</option></select></label>
+              <label>확인 예정일 (선택)<input name="due" type="date"></label>
+              <label>업무 제목<input name="subject" required maxlength="120" placeholder="예) 겨울 캠페인 소재 교체"></label>
+              <label>대화 내용 및 메모<textarea name="memo" rows="6" maxlength="5000" placeholder="카톡에서 필요한 부분만 붙여넣으세요. 개인정보는 제외해 주세요."></textarea></label>
+              <div role="alert"></div>
+              <div class="work-row"><button type="button" id="work-delete">삭제</button><button type="button" id="work-cancel">취소</button><button class="work-primary">저장</button></div>
+            </form>
+          </dialog>
+          <dialog id="work-import" aria-label="카톡 업무 가져오기">
+            <h2>카톡 업무 가져오기</h2>
+            <p>선택한 메시지만 두 계정에 공유됩니다. 개인정보와 기존 업무를 확인해 주세요.</p>
+            <div class="work-row">
+              <select id="work-period" aria-label="대화 월"></select>
+              <input type="search" id="work-keyword" placeholder="대화 검색" aria-label="대화 검색">
+            </div>
+            <div id="work-candidates"></div>
+            <div class="work-row">
+              <button id="work-dismiss">취소</button>
+              <button class="work-primary" id="work-commit">선택 등록</button>
+            </div>
+          </dialog>
+        </section>
         <div id="overview-view" class="report-view overview-report">
         <div class="campaign-toolbar overview-toolbar">
           <div class="campaign-title-area">
