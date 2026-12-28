@@ -6,6 +6,11 @@
   "scripts": {
     "build": "node --test",
     "dev": "node server.js",
-    "test": "node --test"
+    "test": "node --test",
+    "preview:prepare": "node prepare-preview.mjs",
+    "predev": "node prepare-preview.mjs"
+  },
+  "dependencies": {
+    "fflate": "^0.8.4"
   }
 }
