@@ -121,8 +121,6 @@
           <div class="work-row">
             <div><p class="eyebrow">WORK HISTORY</p><h1>업무 히스토리</h1></div>
             <button class="work-primary" id="work-add">＋ 업무 등록</button>
-            <button id="work-upload" hidden>카톡 TXT 업로드</button>
-            <input id="work-file" type="file" accept=".txt" hidden>
           </div>
           <div class="work-row" id="work-brands" role="group" aria-label="브랜드">
             <button aria-pressed="true">통합</button><button aria-pressed="false">BY</button><button aria-pressed="false">BK</button>
@@ -167,19 +165,6 @@
               <div role="alert"></div>
               <div class="work-row"><button type="button" id="work-delete">삭제</button><button type="button" id="work-cancel">취소</button><button class="work-primary">저장</button></div>
             </form>
-          </dialog>
-          <dialog id="work-import" aria-label="카톡 업무 가져오기">
-            <h2>카톡 업무 가져오기</h2>
-            <p>선택한 메시지만 두 계정에 공유됩니다. 개인정보와 기존 업무를 확인해 주세요.</p>
-            <div class="work-row">
-              <select id="work-period" aria-label="대화 월"></select>
-              <input type="search" id="work-keyword" placeholder="대화 검색" aria-label="대화 검색">
-            </div>
-            <div id="work-candidates"></div>
-            <div class="work-row">
-              <button id="work-dismiss">취소</button>
-              <button class="work-primary" id="work-commit">선택 등록</button>
-            </div>
           </dialog>
         </section>
         <div id="overview-view" class="report-view overview-report">

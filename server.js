@@ -1,3 +1,5 @@
+import { getCredentialsPath, getGoogleAccessToken } from './google-token.js';
+import { historySheet, historyDocument, validTask } from './history-sheet.js';
 import { performanceReview } from './performance-review.js';
 import { gaScope } from './ga-campaign.js';
 import { createPreviewLookup } from './preview-deck.js';
@@ -5,7 +7,7 @@ import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, stat
 import { createServer } from 'node:http';
 import { getAvailableMedia, parseHistoryRows, parseMediaMixRows, parseMediaMixTable, selectMixMonth, selectMediaMixColumns } from './campaign-filters.js';
 import { extname, join, normalize } from 'node:path';
-import { randomUUID, sign } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { getCampaignYoy } from './campaign-yoy.js';
 import { classifyReportSources, compareCampaignRevenue, createReportSource, isBagCampaign, reportByDailyTable, reportCampaignCreatives, reportForBrand, reportMediaCatalog, reportMediaProducts, reportMediaSnapshot, reportMediaTable, reportOptions, reportOverview, reportSummary, withSalesMonthlyPlans } from './campaign-workbook.js';
 import { isCampaignRevenueComparison, mediaQuestionHelp, parseCampaignQuestion, parseMediaQuestion } from './campaign-questions.js';
@@ -39,8 +41,6 @@ const host = getHost();
 const root = process.cwd();
 const auth = createAuth();
 const accounts = createAccounts(join(root, '.dashboard-data', 'accounts.json'));
-const credentialsFile = join(root, '.dashboard-data', 'google-credentials.json');
-const getCredentialsPath = () => process.env.GOOGLE_APPLICATION_CREDENTIALS || (existsSync(credentialsFile) ? credentialsFile : null);
 const creativeDataRoot = process.env.DASHBOARD_UPLOAD_DIR || join(root, '.dashboard-data');
 const creativeImageRoot = join(creativeDataRoot, 'creatives');
 const creativeMetadataPath = join(creativeDataRoot, 'creatives.json');
@@ -114,50 +114,13 @@ function readJsonBody(request, maxBytes = 12 * 1024 * 1024) {
 }
 
 const campaignSheet = {
-  spreadsheetId: '1AJpOzH3wc3NNxpgaJXPE5F7bshoqLM8L5B9bbadDHK4',
+  spreadsheetId: historyDocument,
   ranges: ["'미디어믹스'!A:AA", "'UTM 누적(26FW~)'!F3:V26", "'UTM 누적(26FW~)'!F46:AF"],
   optionalRanges: [['히스토리', "'히스토리'!A:Z"], ['YoY 데이터', "'YoY 데이터'!A:I"]],
 };
 let campaignCache = { expiresAt: 0, values: null };
 
-const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
 const gaDataPropertyUrl = 'https://analyticsdata.googleapis.com/v1beta/properties/496808362';
-
-async function getGoogleAccessToken(scope = 'https://www.googleapis.com/auth/spreadsheets.readonly') {
-  const credentialsPath = getCredentialsPath();
-  if (!credentialsPath) {
-    // Cloud Run supplies short lived tokens for its runtime service account.
-    const metadata = await fetch(`http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token?scopes=${encodeURIComponent(scope)}`, {
-      headers: { 'Metadata-Flavor': 'Google' },
-    });
-    if (!metadata.ok) throw new Error('Google 서비스 계정 인증을 확인해 주세요.');
-    const result = await metadata.json();
-    if (!result.access_token) throw new Error('Google 서비스 계정 토큰을 받지 못했습니다.');
-    return result.access_token;
-  }
-
-  const credentials = JSON.parse(readFileSync(credentialsPath, 'utf8'));
-  const issuedAt = Math.floor(Date.now() / 1000);
-  const unsignedToken = `${encode({ alg: 'RS256', typ: 'JWT' })}.${encode({
-    iss: credentials.client_email,
-    scope,
-    aud: 'https://oauth2.googleapis.com/token',
-    iat: issuedAt,
-    exp: issuedAt + 3600,
-  })}`;
-  const signature = sign('RSA-SHA256', Buffer.from(unsignedToken), credentials.private_key).toString('base64url');
-  const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
-      assertion: `${unsignedToken}.${signature}`,
-    }),
-  });
-  const tokenResult = await tokenResponse.json();
-  if (!tokenResponse.ok) throw new Error(`Google OAuth 인증 실패 (${tokenResponse.status})`);
-  return tokenResult.access_token;
-}
 
 async function getGaTotalRevenue({ scope, business = 'all', startDate, endDate, dimensions = [] }) {
   const accessToken = await getGoogleAccessToken('https://www.googleapis.com/auth/analytics.readonly');
@@ -620,56 +583,41 @@ const server = createServer(async (request, response) => {
       return json(502, {error:'리포트 원본 데이터를 불러오지 못했습니다'});
     }
   }
-  const importingHistory = pathname === '/api/work-history/import';
-  if (pathname === '/api/work-history' || importingHistory) {
-    if (importingHistory && auth.user(request) !== 'emnet') return json(403, { error: '이엠넷 계정만 업로드할 수 있습니다.' });
-    if (importingHistory && request.method !== 'POST') return json(405, {});
+  if (pathname === '/api/work-history') {
     const file = join(creativeDataRoot, 'work-history.json');
     const method = request.method;
     if (!['GET', 'POST', 'PUT', 'DELETE'].includes(method)) return json(405, {});
     let body;
     if (method !== 'GET') {
-      try { body = await readJsonBody(request, importingHistory ? 2000000 : 40000); }
+      try { body = await readJsonBody(request, 40000); }
       catch { return json(400, { error: '입력 내용을 확인해 주세요.' }); }
       if (!body || typeof body !== 'object') return json(400, {});
     }
     try {
-      const items = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : [];
+      const local = () => existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : [];
+      const connected = process.env.DASHBOARD_HISTORY_LOCAL !== '1' && (getCredentialsPath() || process.env.K_SERVICE);
+      const state = connected ? await historySheet.read(local(), method !== 'GET') : {items:local()};
+      const items = state.items;
       if (method === 'GET') return json(200, items);
-      const beforeCount = items.length;
       const index = items.findIndex(item => item.id === body.id);
       if (method !== 'POST' && (index < 0 || items[index].version !== body.version)) {
         return json(409, { error: '다른 곳에서 변경된 업무입니다. 새로고침 후 다시 시도해 주세요.' });
       }
-      if (method === 'DELETE') items.splice(index, 1);
-      else {
-        const records = importingHistory ? body.records : [body];
-        if (!Array.isArray(records) || !records.length || records.length > 100) {
-          return json(400, { error: '한 번에 1~100건까지 등록할 수 있습니다.' });
-        }
-        const additions = [];
-        for (const record of records) {
-          const { date, stage, due, subject, memo } = record ?? {};
-          const brand = record?.brand ?? (method === 'PUT' ? items[index].brand : undefined);
-          if (brand !== undefined && !['공통','BY','BK'].includes(brand)) return json(400, { error: '브랜드를 확인해 주세요.' });
-          if (typeof date !== 'string' || !isCalendarDate(date) || typeof due !== 'string' ||
-              (due && !isCalendarDate(due)) || !['요청', '완료', '추후 확인'].includes(stage) ||
-              typeof subject !== 'string' || !subject.trim() || subject.length > 120 ||
-              typeof memo !== 'string' || memo.length > 5000) {
-            return json(400, { error: '업무일, 상태, 제목과 메모를 확인해 주세요.' });
-          }
-          const item = { id: method === 'POST' ? randomUUID() : body.id, version: randomUUID(),
-            brand, date, stage, due, subject: subject.trim(), memo: memo.trim() };
-          if (importingHistory && [...items, ...additions].some(row => row.date === date && row.memo === item.memo)) continue;
-          if (method === 'POST') additions.push(item);
-          else items[index] = item;
-        }
-        items.unshift(...additions);
+      const { date, stage, due, subject, memo } = method === 'DELETE' ? items[index] : body;
+      const brand = body.brand ?? items[index]?.brand ?? subject?.match?.(/^(BY|BK) *·/)?.[1] ?? '공통';
+      const item = { id: method === 'POST' ? randomUUID() : body.id, version: randomUUID(),
+        brand, date, stage, due, subject: subject?.trim?.(), memo: memo?.trim?.() };
+      if (!validTask(item)) return json(400, {error:'브랜드, 업무일, 상태, 제목과 메모를 확인해 주세요.'});
+      if (connected) {
+        await historySheet.append([item], method === 'DELETE' ? '삭제' : '수동');
+        return json(200, (await historySheet.read(local(), true)).items);
       }
+      if (method === 'DELETE') items.splice(index, 1);
+      else if (method === 'POST') items.unshift(item);
+      else items[index] = item;
       mkdirSync(creativeDataRoot, { recursive: true });
       writeFileSync(file + '.tmp', JSON.stringify(items), 'utf8');
       renameSync(file + '.tmp', file);
-      if (importingHistory) return json(200, {items, added:items.length - beforeCount});
       return json(200, items);
     } catch { return json(500, { error: '업무 기록을 읽거나 저장하지 못했습니다.' }); }
   }
@@ -842,7 +790,7 @@ const server = createServer(async (request, response) => {
   }
   if (pathname === '/api/account') {
     const user = auth.user(request);
-    if (request.method === 'GET') { json(200, { username: accounts.find(user)?.username, canImportHistory: user === 'emnet' }); return; }
+    if (request.method === 'GET') { json(200, { username: accounts.find(user)?.username }); return; }
     if (request.method !== 'POST') { json(405, { error: '허용되지 않은 요청입니다.' }); return; }
     if (!auth.allowed(request.socket.remoteAddress)) { json(429, { error: '잠시 후 다시 시도해 주세요.' }); return; }
     try {

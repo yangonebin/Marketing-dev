@@ -1105,21 +1105,11 @@ th[aria-sort="descending"] > :is(button, .report-sort-trigger)::after { content:
   .sidebar nav :is(.nav-label,span) { display:none }
 }
 
-#work-history #work-import { width:min(680px,95vw) }
-#work-import h2 { margin:0; font-size:19px }
-#work-keyword { flex:1; min-width:120px }
-#work-candidates { max-height:48vh; overflow:auto; margin:14px 0 }
-#work-candidates > div { padding:10px; border-top:1px solid var(--line); position:relative }
-#work-candidates label { display:block; cursor:pointer }
-#work-candidates span { display:block; margin:12px 0 0 23px; white-space:pre-wrap; line-height:1.5 }
-#work-candidates select { position:absolute; top:5px; right:8px; padding:4px }
-#work-commit:disabled { opacity:.5; cursor:default }
 
 #work-brands { margin:18px 0 10px; border-bottom:1px solid var(--line) }
 #work-history #work-brands button { padding:10px 18px; border:0; border-radius:0; background:none; color:#a9b3bc; border-bottom:2px solid transparent }
 #work-history #work-brands button[aria-pressed=true] { color:white; border-color:var(--red) }
 #work-range { margin-left:auto; margin-bottom:4px }
-#work-candidates select.import-brand { right:108px }
 .work-checks { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; gap:10px }
 @media(max-width:960px) { .work-checks { grid-template-columns:minmax(0,1fr) } }
 .work-checks > details { padding:12px 14px; border:1px solid var(--line); background:#1c2023; border-radius:8px }

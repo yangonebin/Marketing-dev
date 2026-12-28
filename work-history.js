@@ -68,10 +68,6 @@ async function request(method, body, path = '/api/work-history') {
 }
 
 export async function loadHistory() {
-  get('#work-upload').hidden = true;
-  fetch('/api/account').then(response => response.json()).then(account => {
-    get('#work-upload').hidden = !account.canImportHistory;
-  }).catch(() => {});
   const current = ++sequence;
   list.textContent = '기록을 불러오는 중…';
   try {
@@ -88,7 +84,7 @@ export async function loadHistory() {
 }
 
 async function refreshSharedHistory() {
-  if (root.hidden || document.hidden || get('#work-import').open || dialog.open) return;
+  if (root.hidden || document.hidden || dialog.open) return;
   const current = ++sequence;
   try {
     const data = await request('GET');
@@ -255,112 +251,6 @@ get('#work-today').onclick = () => {
 };
 search.oninput = render;
 
-
-const picker = get('#work-file');
-const preview = get('#work-import');
-const period = get('#work-period');
-const keyword = get('#work-keyword');
-const candidates = get('#work-candidates');
-const commit = get('#work-commit');
-let messages = [];
-
-function parseKakao(text) {
-  const result = [];
-  let date, current;
-  for (const line of text.split(/\r?\n/)) {
-    const header = line.match(/^-+\s*(\d{4})년\s*(\d+)월\s*(\d+)일.*-+\s*$/);
-    if (header) {
-      date = [header[1], header[2].padStart(2,'0'), header[3].padStart(2,'0')].join('-');
-      current = null;
-      continue;
-    }
-    const message = line.match(/^\[.+?\] \[(?:오전|오후) \d+:\d{2}\]\s*(.*)$/);
-    if (message && date) {
-      current = { date, memo: message[1], stage: '요청', due: '' };
-      result.push(current);
-    } else if (current) current.memo += '\n' + line;
-  }
-  for (const row of result) row.memo = row.memo.trim();
-  return result.reverse().filter(row => row.memo && !/^(사진|동영상|이모티콘|삭제된 메시지입니다\.)$/.test(row.memo));
-}
-
-function updateCount() {
-  const count = messages.filter(row => row.selected).length;
-  commit.textContent = count + '건 등록';
-  commit.disabled = !count || count > 100;
-}
-
-function showMessages() {
-  candidates.replaceChildren();
-  const query = keyword.value.trim().toLowerCase();
-  for (const row of messages) {
-    if (!row.date.startsWith(period.value) || !row.memo.toLowerCase().includes(query)) continue;
-    const card = append(candidates, 'div', '');
-    const label = append(card, 'label', '');
-    const check = append(label, 'input', '');
-    check.type = 'checkbox';
-    check.checked = !!row.selected;
-    check.onchange = () => { row.selected = check.checked; updateCount(); };
-    append(label, 'strong', row.date);
-    const group = append(card, 'select', '');
-    group.className = 'import-brand';
-    group.setAttribute('aria-label','등록 브랜드');
-    for (const name of ['공통','BY','BK']) append(group,'option',name);
-    group.value = row.brand ??= brand === '통합' ? '공통' : brand;
-    group.onchange = () => row.brand = group.value;
-    const stage = append(card, 'select', '');
-    stage.setAttribute('aria-label', '등록 상태');
-    for (const name of ['요청','추후 확인','완료']) append(stage,'option',name);
-    stage.value = row.stage;
-    stage.onchange = () => row.stage = stage.value;
-    append(label, 'span', row.memo);
-    if (row.memo.length > 5000) {
-      check.disabled = true;
-      append(card, 'small', '5,000자 초과 · 직접 등록해 주세요.');
-    }
-  }
-  if (!candidates.childElementCount) append(candidates, 'p', '검색 결과가 없습니다.');
-  candidates.scrollTop = 0;
-  updateCount();
-}
-
-get('#work-upload').onclick = () => picker.click();
-picker.onchange = async () => {
-  const file = picker.files[0];
-  picker.value = '';
-  if (!file) return;
-  if (!/\.txt$/i.test(file.name) || file.size > 10 * 1024 * 1024) return alert('10MB 이하의 카카오톡 TXT 파일을 선택해 주세요.');
-  try {
-    messages = parseKakao(new TextDecoder('utf-8', { fatal:true }).decode(await file.arrayBuffer()));
-    if (!messages.length) throw new Error();
-    period.replaceChildren();
-    for (const key of new Set(messages.map(row => row.date.slice(0,7)))) append(period,'option',key);
-    keyword.value = '';
-    showMessages();
-    preview.showModal();
-  } catch { alert('카카오톡 PC 대화 내보내기 형식의 UTF-8 TXT 파일을 확인해 주세요.'); }
-};
-period.onchange = () => {
-  for (const row of messages) row.selected = false;
-  showMessages();
-};
-keyword.oninput = showMessages;
-get('#work-dismiss').onclick = () => preview.close();
-preview.onclose = () => { messages = []; candidates.replaceChildren(); keyword.value = ''; };
-commit.onclick = async () => {
-  const records = messages.filter(row => row.selected).map(({date, stage, memo, brand}) => ({
-    date, stage, memo, brand, due:'', subject: Array.from(memo.split('\n')[0]).slice(0,48).join(''),
-  }));
-  commit.disabled = true;
-  try {
-    const result = await request('POST', {records}, '/api/work-history/import');
-    ++sequence;
-    items = result.items;
-    preview.close();
-    resetFilters(records[0].date.slice(0,7));
-    alert(result.added + '건 등록 · 중복 ' + (records.length - result.added) + '건 제외');
-  } catch (error) { alert(error.message); updateCount(); }
-};
 
 const reviewTopics = [
   ['블랙프라이데이', /블프|블랙프라이데이|블랙페스타|blackfriday|blackfesta/i, '행사 전후 매출·ROAS, 예산 분리와 소재별 성과 차이'],

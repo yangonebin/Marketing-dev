@@ -20,7 +20,7 @@ test('both accounts require a server session for dashboard data', async () => {
   const child = spawn(process.execPath, [resolve('server.js'), `--port=${port}`, '--host=127.0.0.1'], {
     cwd: directory,
     stdio: 'ignore',
-    env: { ...process.env, GOOGLE_APPLICATION_CREDENTIALS: '' },
+    env: { ...process.env, GOOGLE_APPLICATION_CREDENTIALS: '', DASHBOARD_HISTORY_LOCAL: '1', DASHBOARD_UPLOAD_DIR: join(directory,'.dashboard-data') },
   });
   try {
     let ready = false;
@@ -74,17 +74,7 @@ test('both accounts require a server session for dashboard data', async () => {
       const [reopened] = await (await reportRequest(history,'PUT',{...done, stage:'요청'})).json();
       assert.equal(reopened.stage, '요청');
       assert.deepEqual(await (await reportRequest(history, 'DELETE', reopened)).json(), []);
-      const permission = await (await reportRequest('/api/account')).json();
-      assert.equal(permission.canImportHistory, username === 'emnet');
-      const upload = () => reportRequest(history + '/import', 'POST', {records:[task, task]});
-      if (username === 'blackyak') assert.equal((await upload()).status,403);
-      else {
-        const imported = await (await upload()).json();
-        assert.equal(imported.added,1);
-        assert.equal((await (await upload()).json()).added,0);
-        assert.deepEqual(await (await fetch(base + history, { headers })).json(), imported.items);
-        await reportRequest(history, 'DELETE', imported.items[0]);
-      }
+      assert.equal((await reportRequest(history + '/import', 'POST', { records:[task] })).status,404);
       assert.deepEqual(await (await fetch(base + history, { headers })).json(), []);
       const mktSales = reportPath + '&business=MKT&campaign=Sales';
       const perfSales = reportPath + '&business=PERF&campaign=Sales';
