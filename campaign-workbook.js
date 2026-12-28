@@ -376,10 +376,21 @@ export function compareCampaignRevenue({ records }, { campaign, previous, curren
   });
 }
 
+function isReportCreative(row) {
+  return row.adName && !/^(정산금액|정산용)$/.test(row.adName)
+    && (row.tab === '메타' || (row.tab === '유튜브' && /^VID(?:EO)?_/i.test(row.adName)));
+}
+
+export function reviewTotals(records) {
+  const rows = records.map(row => ({...row, media: reportMediaName(row.tab)}));
+  const grouped = group(rows, ['brand', 'media']);
+  for (const [key, row] of grouped) grouped.set(key, rates(row));
+  return grouped;
+}
+
 export function reportCampaignCreatives({ records }, { campaign, business, mediaAdTypes, startDate, endDate }) {
   const selectedMedia = new Set(mediaAdTypes);
-  const creatives = records.filter(row => row.campaign === campaign && row.adName && !/^(정산금액|정산용)$/.test(row.adName)
-    && (row.tab === '메타' || (row.tab === '유튜브' && /^VID(?:EO)?_/i.test(row.adName)))
+  const creatives = records.filter(row => row.campaign === campaign && isReportCreative(row)
     && (business === 'all' || row.business === business) && selectedMedia.has(row.mediaAdType)
     && row.date >= startDate && row.date <= endDate);
   const keys = ['tab', 'adName'];

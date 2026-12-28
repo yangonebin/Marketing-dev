@@ -1,3 +1,5 @@
+import { getOperationDate } from './date-ranges.js';
+
 export function parseMediaMixRows(rows = []) {
   const numberValue = value => Number(String(value ?? '').replace(/[,\s%]/g, '')) || 0;
   const headerRowIndex = rows.findIndex(row => row.some(value => String(value ?? '').trim() === '캠페인'));
@@ -116,4 +118,30 @@ export function selectMediaMixColumns(table, desiredHeaders = []) {
       values: available.map(item => row.values[item.sourceIndex] ?? ''),
     })),
   };
+}
+
+// 월별 계획 여부는 매체·사업부 필터로 일부 행이 빠지기 전에 판별한다.
+export function selectMixMonth({headers, rows}, reference) {
+  if (!reference) return rows;
+  const start = headers.indexOf('시작 일');
+  const end = headers.indexOf('종료 일');
+  if (start < 0 || end < 0) return rows;
+  const months = new Map();
+  const spansMonths = new Set();
+  const dated = rows.map(row => {
+    const from = getOperationDate(row.values[start], reference)?.slice(0,7);
+    const to = getOperationDate(row.values[end], reference)?.slice(0,7);
+    if (from && to && from !== to) spansMonths.add(row.campaign);
+    if (from && from === to) {
+      if (!months.has(row.campaign)) months.set(row.campaign,new Set());
+      months.get(row.campaign).add(from);
+      return from;
+    }
+    return null;
+  });
+  return rows.filter(({campaign}, index) => {
+    if (!dated[index] || spansMonths.has(campaign)) return true;
+    const monthly = /^sales$/i.test(campaign) || months.get(campaign).size > 1;
+    return !monthly || dated[index] === reference.slice(0,7);
+  });
 }

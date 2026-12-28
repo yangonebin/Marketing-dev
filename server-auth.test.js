@@ -20,7 +20,7 @@ test('both accounts require a server session for dashboard data', async () => {
   const child = spawn(process.execPath, [resolve('server.js'), `--port=${port}`, '--host=127.0.0.1'], {
     cwd: directory,
     stdio: 'ignore',
-    env: { ...process.env, GOOGLE_APPLICATION_CREDENTIALS: '' },
+    env: { ...process.env, GOOGLE_APPLICATION_CREDENTIALS: '', DASHBOARD_HISTORY_LOCAL: '1', DASHBOARD_UPLOAD_DIR: join(directory,'.dashboard-data') },
   });
   try {
     let ready = false;
@@ -31,6 +31,8 @@ test('both accounts require a server session for dashboard data', async () => {
     assert.equal(ready, true, 'server did not start');
     const dataUrl = `${base}/api/campaign-creatives?campaign=test`;
     assert.equal((await fetch(dataUrl)).status, 401);
+    assert.equal((await fetch(base + '/api/work-history')).status, 401);
+    assert.equal((await fetch(base + '/api/performance-review?month=2026-11&brand=BY')).status, 401);
     const reportPath = '/api/by-daily-reports?date=2026-12-03';
     assert.equal((await fetch(base + reportPath)).status, 401);
     const bkReportPath = '/api/bk-daily-reports?date=2026-12-03';
@@ -50,6 +52,30 @@ test('both accounts require a server session for dashboard data', async () => {
       const reportRequest = (path = reportPath, method = 'GET', body) => fetch(base + path, {
         method, headers: { Cookie: cookie, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
       });
+      const history = '/api/work-history';
+      assert.deepEqual(await (await reportRequest(history)).json(), []);
+      const task = { brand:'BY', date:'2026-12-28', stage:'요청', subject:'소재 변경', memo:'메모', due:'2026-12-29' };
+      assert.equal((await reportRequest(history, 'POST', { ...task, date:'2026-02-30' })).status, 400);
+      assert.equal((await reportRequest(history, 'POST', { ...task, brand:'invalid' })).status, 400);
+      const [entry] = await (await reportRequest(history, 'POST', task)).json();
+      assert.equal(entry.brand, 'BY');
+      assert.equal(entry.subject, task.subject);
+      const other = await post('/api/login', { username: username === 'emnet' ? 'blackyak' : 'emnet', password });
+      const headers = { Cookie: other.headers.get('set-cookie').split(';')[0], 'Content-Type': 'application/json' };
+      const shared = await (await fetch(base + history, { headers })).json();
+      assert.deepEqual(shared, [entry]);
+      const [done] = await (await fetch(base + history, { headers, method: 'PUT',
+        body: JSON.stringify({ ...entry, brand:'BK', stage:'완료', memo:'상대 계정 수정' }) })).json();
+      assert.deepEqual(await (await reportRequest(history)).json(), [done]);
+      assert.equal(done.brand, 'BK');
+      assert.equal(done.memo, '상대 계정 수정');
+      assert.equal(done.stage, '완료');
+      assert.equal((await reportRequest(history, 'DELETE', entry)).status, 409);
+      const [reopened] = await (await reportRequest(history,'PUT',{...done, stage:'요청'})).json();
+      assert.equal(reopened.stage, '요청');
+      assert.deepEqual(await (await reportRequest(history, 'DELETE', reopened)).json(), []);
+      assert.equal((await reportRequest(history + '/import', 'POST', { records:[task] })).status,404);
+      assert.deepEqual(await (await fetch(base + history, { headers })).json(), []);
       const mktSales = reportPath + '&business=MKT&campaign=Sales';
       const perfSales = reportPath + '&business=PERF&campaign=Sales';
       const perfOther = reportPath + '&business=PERF&campaign=Other';
