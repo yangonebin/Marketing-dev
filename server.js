@@ -1,10 +1,12 @@
+import { gaScope } from './ga-campaign.js';
+import { createPreviewLookup } from './preview-deck.js';
 import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { getAvailableMedia, parseHistoryRows, parseMediaMixRows, parseMediaMixTable, selectMediaMixColumns } from './campaign-filters.js';
 import { extname, join, normalize } from 'node:path';
 import { randomUUID, sign } from 'node:crypto';
 import { getCampaignYoy } from './campaign-yoy.js';
-import { classifyReportSources, compareCampaignRevenue, createReportSource, reportCampaignCreatives, reportForBrand, reportMediaCatalog, reportMediaProducts, reportMediaSnapshot, reportMediaTable, reportOptions, reportOverview, reportSummary } from './campaign-workbook.js';
+import { classifyReportSources, compareCampaignRevenue, createReportSource, isBagCampaign, reportByDailyTable, reportCampaignCreatives, reportForBrand, reportMediaCatalog, reportMediaProducts, reportMediaSnapshot, reportMediaTable, reportOptions, reportOverview, reportSummary, withSalesMonthlyPlans } from './campaign-workbook.js';
 import { isCampaignRevenueComparison, mediaQuestionHelp, parseCampaignQuestion, parseMediaQuestion } from './campaign-questions.js';
 import { resolveMediaQuestion } from './campaign-question-gpt.js';
 import { createAccounts, createAuth } from './auth.js';
@@ -47,11 +49,14 @@ const dailyReportFiles = new Map(['by', 'bk'].map(brand => [
 const dailyPostLimit = 4;
 const dailyBoardPageSize = 4;
 const localCreativePreviewRoot = join(root, '.dashboard-data', 'campaign-creative-preview');
-const creativePreviewRoot = existsSync(join(localCreativePreviewRoot, 'manifest.json'))
-  ? localCreativePreviewRoot
-  : join(root, 'data', 'campaign-creative-preview');
+const previewRoots = [localCreativePreviewRoot, join(root, 'data', 'campaign-creative-preview')];
 const creativePreviewFilename = /^[a-f0-9]{16}\.(?:jpe?g|png)$/;
 const creativeDecks = new Map([
+  ['WinterKids', [
+    { label: '키즈 책가방 게재보고', id: '1L7Eit3nFS1z3xKGyVBdSYu0K6R6EWjh7nUu1rWs9Tgo' },
+    { label: '키즈 26FW 게재보고', id: '1g03epRLbyk_vjIbWsWAUyj7kdA6TB8RNPqp36KCkTgg' },
+    { label: 'BK 운영 게재보고', id: '1GsGFf0HZq88eny7B73q2gBIC4MRbDLb88myHuJ1fThk' },
+  ]],
   ['Sales', '1JziKDGuZUi0LZlZEYp0N4rwQ57zNy7g8pXVD4NCnFOU'],
   ['InvisibleWhite', '1s-jPg8bTtpPxNs0Ai1SQqmTv3WrqueSUbEv_JBJNQqo'],
   ['Diafuse', '1d61VFxYv_5m21GVgGNE8XYBqZwrSkC78XeTHtVWlCkg'],
@@ -153,14 +158,8 @@ async function getGoogleAccessToken(scope = 'https://www.googleapis.com/auth/spr
   return tokenResult.access_token;
 }
 
-async function getGaTotalRevenue({ business = 'all', startDate, endDate, dimensions = [] }) {
+async function getGaTotalRevenue({ scope, business = 'all', startDate, endDate, dimensions = [] }) {
   const accessToken = await getGoogleAccessToken('https://www.googleapis.com/auth/analytics.readonly');
-  const campaignFilter = value => ({ filter: { fieldName: 'sessionCampaignName', stringFilter: { matchType: 'CONTAINS', value, caseSensitive: false } } });
-  const businessExpressions = business === 'MKT'
-    ? [campaignFilter('MKT')]
-    : business === 'PERF'
-      ? [{ orGroup: { expressions: [campaignFilter('_EC_'), campaignFilter('PERF')] } }]
-      : [{ orGroup: { expressions: [campaignFilter('MKT'), campaignFilter('_EC_'), campaignFilter('PERF')] } }];
   const apiResponse = await fetch(`${gaDataPropertyUrl}:runReport`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
@@ -168,7 +167,7 @@ async function getGaTotalRevenue({ business = 'all', startDate, endDate, dimensi
       dateRanges: [{ startDate, endDate }],
       dimensions: dimensions.map(name => ({ name })),
       metrics: [{ name: 'totalRevenue' }],
-      dimensionFilter: businessExpressions.length === 1 ? businessExpressions[0] : { andGroup: { expressions: businessExpressions } },
+      dimensionFilter: scope.dimensionFilter,
       limit: 100000,
     }),
   });
@@ -180,7 +179,7 @@ async function getGaTotalRevenue({ business = 'all', startDate, endDate, dimensi
   }));
 }
 
-async function getGaSessionSegments({ startDate, endDate }) {
+async function getGaSessionSegments({ scope, startDate, endDate }) {
   const query = `WITH events AS (
     SELECT
       user_pseudo_id,
@@ -215,7 +214,7 @@ async function getGaSessionSegments({ startDate, endDate }) {
   ), period_users AS (
     SELECT
       visitor, session_key,
-      LOGICAL_OR(STRPOS(campaign_name, 'BY') > 0) OVER w AS is_by,
+      LOGICAL_OR(${scope.segmented ? scope.sql('campaign_name', true) : "STRPOS(campaign_name, 'BY') > 0"}) OVER w AS in_scope,
       LOGICAL_OR(STRPOS(campaign_name, 'PERF') > 0) OVER w AS is_perf,
       LOGICAL_OR(STRPOS(campaign_name, 'MKT') > 0) OVER w AS is_mkt,
       is_active_user, session_number,
@@ -233,7 +232,7 @@ async function getGaSessionSegments({ startDate, endDate }) {
       COUNTIF(event_name = 'purchase') AS purchases,
       SUM(COALESCE(purchase_revenue, 0) - COALESCE(refund_value, 0)) AS purchase_revenue
   FROM UNNEST(['PERF', 'MKT', 'PERF + MKT']) AS segment WITH OFFSET AS segment_order
-  LEFT JOIN period_users ON is_by AND (
+  LEFT JOIN period_users ON in_scope AND (
     (segment = 'PERF' AND is_perf)
     OR (segment = 'MKT' AND is_mkt)
     OR (segment = 'PERF + MKT' AND is_perf AND is_mkt)
@@ -312,6 +311,8 @@ async function getCampaignFilters() {
   return values;
 }
 
+const lookupPreviews = createPreviewLookup(getGoogleAccessToken);
+const autoPreviewRoot = join(creativeDataRoot, 'automatic-previews');
 const getReportRecords = createReportSource(getGoogleAccessToken, campaignSheet.spreadsheetId);
 let mappedReport;
 async function getWorkbookCampaignReport(filters) {
@@ -327,7 +328,7 @@ const reportYesterday = () => new Date(Date.now() + 9 * 3600000 - 86400000).toIS
 const isCalendarDate = value => /^\d{4}-\d{2}-\d{2}$/.test(value ?? '') && Number.isFinite(Date.parse(value))
   && new Date(value).toISOString().slice(0, 10) === value;
 
-async function getOverviewMetrics({ business, startDate, endDate, useGaTotalRevenue = false }) {
+async function getOverviewMetrics({ scope, business, startDate, endDate, useGaTotalRevenue = false }) {
   const accessToken = await getGoogleAccessToken('https://www.googleapis.com/auth/bigquery.readonly');
   const queryParameters = [
     { name: 'business', parameterType: { type: 'STRING' }, parameterValue: { value: business } },
@@ -343,6 +344,7 @@ async function getOverviewMetrics({ business, startDate, endDate, useGaTotalReve
       COALESCE(SUM(cost), 0) AS cost
     FROM \`planar-method-169102.61217_blackyak.blackyak_media_data_view\`
     WHERE datestamp BETWEEN @start_date AND @end_date
+      AND ${scope.sql('campaign_name')}
       AND (@business = 'all' OR IF(STRPOS(UPPER(COALESCE(campaign_name, '')), 'MKT') > 0, 'MKT', 'PERF') = @business)
     GROUP BY metric_date
   ), ga_events AS (
@@ -361,6 +363,7 @@ async function getOverviewMetrics({ business, startDate, endDate, useGaTotalReve
       ecommerce.purchase_revenue AS purchase_revenue
     FROM \`planar-method-169102.analytics_496808362.events_*\`
     WHERE _TABLE_SUFFIX BETWEEN FORMAT_DATE('%Y%m%d', @start_date) AND FORMAT_DATE('%Y%m%d', @end_date)
+      AND ${scope.sql('session_traffic_source_last_click.cross_channel_campaign.campaign_name')}
   ), ga_sessions AS (
     SELECT
       metric_date,
@@ -397,6 +400,7 @@ async function getOverviewMetrics({ business, startDate, endDate, useGaTotalReve
   const channelQuery = `SELECT COALESCE(media, '미분류') AS media, COALESCE(SUM(cost), 0) AS cost
     FROM \`planar-method-169102.61217_blackyak.blackyak_media_data_view\`
     WHERE datestamp BETWEEN @start_date AND @end_date
+      AND ${scope.sql('campaign_name')}
       AND (@business = 'all' OR IF(STRPOS(UPPER(COALESCE(campaign_name, '')), 'MKT') > 0, 'MKT', 'PERF') = @business)
     GROUP BY media ORDER BY cost DESC`;
   const [dailyRows, channelRows] = await Promise.all(
@@ -409,7 +413,7 @@ async function getOverviewMetrics({ business, startDate, endDate, useGaTotalReve
   }));
   if (useGaTotalRevenue) {
     try {
-      const gaRevenueRows = await getGaTotalRevenue({ business, startDate, endDate, dimensions: ['date'] });
+      const gaRevenueRows = await getGaTotalRevenue({ scope, business, startDate, endDate, dimensions: ['date'] });
       const revenueByDate = new Map(gaRevenueRows.map(row => [row.dimensions[0], row.totalRevenue]));
       trend.forEach(row => { row.revenue = revenueByDate.get(row.date.replaceAll('-', '')) ?? 0; });
     } catch (error) {
@@ -436,7 +440,7 @@ async function getOverviewMetrics({ business, startDate, endDate, useGaTotalReve
   return { metrics, trend, channels };
 }
 
-async function getGaDetailData({ business, startDate, endDate, useGaTotalRevenue = false }) {
+async function getGaDetailData({ scope, business, startDate, endDate, useGaTotalRevenue = false }) {
   const accessToken = await getGoogleAccessToken('https://www.googleapis.com/auth/bigquery.readonly');
   const query = `WITH ga_events AS (
     SELECT
@@ -455,6 +459,7 @@ async function getGaDetailData({ business, startDate, endDate, useGaTotalRevenue
       ecommerce.purchase_revenue AS purchase_revenue
     FROM \`planar-method-169102.analytics_496808362.events_*\`
     WHERE _TABLE_SUFFIX BETWEEN FORMAT_DATE('%Y%m%d', @start_date) AND FORMAT_DATE('%Y%m%d', @end_date)
+      AND ${scope.sql('session_traffic_source_last_click.cross_channel_campaign.campaign_name')}
   ), ga_sessions AS (
     SELECT
       metric_date,
@@ -501,7 +506,7 @@ async function getGaDetailData({ business, startDate, endDate, useGaTotalRevenue
   }));
   if (useGaTotalRevenue) {
     try {
-      const gaRevenueRows = await getGaTotalRevenue({ business, startDate, endDate, dimensions: ['sessionSourceMedium', 'sessionCampaignName'] });
+      const gaRevenueRows = await getGaTotalRevenue({ scope, business, startDate, endDate, dimensions: ['sessionSourceMedium', 'sessionCampaignName'] });
       const revenueByDimension = new Map(gaRevenueRows.map(row => [row.dimensions.join('\u0000'), row.totalRevenue]));
       rows.forEach(row => { row.revenue = revenueByDimension.get(`${row.sourceMedium}\u0000${row.sessionCampaign}`) ?? 0; });
     } catch (error) {
@@ -511,7 +516,7 @@ async function getGaDetailData({ business, startDate, endDate, useGaTotalRevenue
   return rows;
 }
 
-async function getGaPurchaseCampaigns({ business, startDate, endDate }) {
+async function getGaPurchaseCampaigns({ scope, business, startDate, endDate }) {
   const accessToken = await getGoogleAccessToken('https://www.googleapis.com/auth/bigquery.readonly');
   const query = `WITH purchase_events AS (
     SELECT
@@ -525,6 +530,7 @@ async function getGaPurchaseCampaigns({ business, startDate, endDate }) {
       ecommerce.purchase_revenue AS purchase_revenue
     FROM \`planar-method-169102.analytics_496808362.events_*\`
     WHERE _TABLE_SUFFIX BETWEEN FORMAT_DATE('%Y%m%d', @start_date) AND FORMAT_DATE('%Y%m%d', @end_date)
+      AND ${scope.sql('session_traffic_source_last_click.cross_channel_campaign.campaign_name')}
       AND event_name = 'purchase'
   )
   SELECT campaign_name, COUNT(*) AS purchases, COALESCE(SUM(purchase_revenue), 0) AS revenue
@@ -782,7 +788,9 @@ const server = createServer(async (request, response) => {
   }
   if (pathname.startsWith('/api/campaign-creative-image/')) {
     const filename = pathname.slice('/api/campaign-creative-image/'.length);
-    const imagePath = join(creativePreviewRoot, filename);
+    const imagePath = creativePreviewFilename.test(filename)
+      ? previewRoots.map(dir => join(dir, filename)).find(path => existsSync(path)) ?? join(autoPreviewRoot, filename)
+      : '';
     if (!creativePreviewFilename.test(filename) || !existsSync(imagePath) || !statSync(imagePath).isFile()) {
       json(404, { error: '소재 이미지를 찾을 수 없습니다.' });
       return;
@@ -796,7 +804,8 @@ const server = createServer(async (request, response) => {
   if (pathname === '/api/campaign-creative-performance') {
     const params = new URL(request.url, 'http://localhost').searchParams;
     const campaign = params.get('campaign');
-    const deck = creativeDecks.get(campaign);
+    const creativeCampaign = isBagCampaign(campaign) ? 'WinterKids' : campaign;
+    const deck = creativeDecks.get(creativeCampaign);
     if (!deck) {
       json(200, { rows: [], sourceUrl: null });
       return;
@@ -812,13 +821,42 @@ const server = createServer(async (request, response) => {
       const business = params.get('business') || 'all';
       const mediaAdTypes = (params.get('media') ?? '').split(',').filter(Boolean);
       const rows = reportCampaignCreatives(report, { campaign, business, mediaAdTypes, startDate, endDate: [endDate, reportYesterday()].sort()[0] });
-      const manifestPath = join(creativePreviewRoot, 'manifest.json');
-      const previews = existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath, 'utf8')) : {};
+      const catalogs = previewRoots.map(dir => {
+        const path = join(dir, 'manifest.json');
+        return { dir, index: existsSync(path) ? JSON.parse(readFileSync(path, 'utf8'))[creativeCampaign] : null };
+      });
+      const reports = Array.isArray(deck) ? deck : [{ label: '게재보고서', id: deck }];
+      const sources = reports.map(({ label, id }) => ({ label, url: 'https://docs.google.com/presentation/d/' + id + '/edit' }));
+      const filenames = new Map();
+      for (const row of rows) {
+        for (const { dir, index } of catalogs) {
+          const media = index?.[row.tab];
+          const file = media && Object.hasOwn(media, row.adName) ? media[row.adName] : '';
+          if (creativePreviewFilename.test(file) && existsSync(join(dir, file))) {
+            filenames.set(row, file);
+            break;
+          }
+        }
+      }
+      const missing = rows.filter(row => !filenames.has(row));
+      if (missing.length) {
+        const matches = await lookupPreviews(reports.map(report => report.id), missing);
+        for (const [row, match] of matches) {
+          try {
+            mkdirSync(autoPreviewRoot, { recursive: true });
+            const path = join(autoPreviewRoot, match.image);
+            if (!existsSync(path)) writeFileSync(path, match.data);
+            filenames.set(row, match.image);
+          } catch {
+            console.warn('소재 미리보기 저장 실패');
+          }
+        }
+      }
       json(200, {
-        sourceUrl: 'https://docs.google.com/presentation/d/' + deck + '/edit',
+        sourceUrl: sources[0].url,
+        sources,
         rows: rows.map(row => {
-          const index = previews[campaign]?.[row.tab];
-          const filename = index && Object.hasOwn(index, row.adName) ? index[row.adName] : '';
+          const filename = filenames.get(row);
           return { ...row, imageUrl: creativePreviewFilename.test(filename) ? '/api/campaign-creative-image/' + filename : null };
         }),
       });
@@ -952,6 +990,11 @@ const server = createServer(async (request, response) => {
     createReadStream(filePath).pipe(response);
     return;
   }
+  const scope = gaScope(new URL(request.url, 'http://localhost').searchParams);
+  if (!scope && ['/api/overview-metrics','/api/ga-detail','/api/ga-purchase-campaigns','/api/ga-session-segments'].includes(pathname)) {
+    json(400, {error:'GA 캠페인과 브랜드 조합을 확인해 주세요.'});
+    return;
+  }
   if (pathname === '/api/overview-metrics') {
     const url = new URL(request.url, `http://${request.headers.host}`);
     const requestedBusiness = url.searchParams.get('business') || 'all';
@@ -968,7 +1011,7 @@ const server = createServer(async (request, response) => {
     try {
       const period = { business, startDate, endDate };
       const result = useGaTotalRevenue
-        ? await getOverviewMetrics({ ...period, useGaTotalRevenue })
+        ? await getOverviewMetrics({ scope, ...period, useGaTotalRevenue })
         : reportOverview(await getReportRecords(), period);
       response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       response.end(JSON.stringify({ business, startDate, endDate, ...result }));
@@ -1014,7 +1057,7 @@ const server = createServer(async (request, response) => {
       return;
     }
     try {
-      json(200, await getGaSessionSegments({ startDate, endDate }));
+      json(200, await getGaSessionSegments({ scope, startDate, endDate }));
     } catch (error) {
       json(502, { error: error.message });
     }
@@ -1033,7 +1076,7 @@ const server = createServer(async (request, response) => {
       return;
     }
     try {
-      const campaigns = await getGaPurchaseCampaigns({ business, startDate, endDate });
+      const campaigns = await getGaPurchaseCampaigns({ scope, business, startDate, endDate });
       response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       response.end(JSON.stringify({ business, startDate, endDate, campaigns }));
     } catch (error) {
@@ -1057,7 +1100,7 @@ const server = createServer(async (request, response) => {
       return;
     }
     try {
-      const rows = await getGaDetailData({ business, startDate, endDate, useGaTotalRevenue });
+      const rows = await getGaDetailData({ scope, business, startDate, endDate, useGaTotalRevenue });
       response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       response.end(JSON.stringify({ business, startDate, endDate, rows }));
     } catch (error) {
@@ -1071,7 +1114,8 @@ const server = createServer(async (request, response) => {
     const brand = pathname === '/api/campaigns' ? new URL(request.url, 'http://localhost').searchParams.get('brand') : null;
     try {
       const filters = await getCampaignFilters();
-      const report = reportForBrand(await getWorkbookCampaignReport(filters), brand);
+      const splitBags = new URL(request.url, 'http://localhost').searchParams.get('mix') !== '1';
+      const report = reportForBrand(await getWorkbookCampaignReport(filters), brand, { splitBags });
       const { campaigns, mediaAdTypes, filterRows } = reportOptions(report);
       response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       response.end(JSON.stringify({ campaigns, mediaAdTypes, filterRows, skippedTabs: report.skippedTabs }));
@@ -1103,9 +1147,10 @@ const server = createServer(async (request, response) => {
       const availableMedia = getAvailableMedia(reportOptions(report).filterRows, campaign, business);
       const mediaAdTypes = (url.searchParams.get('media') ?? '').split(',').filter(value => availableMedia.includes(value));
       const cutoff = reportYesterday();
-      const performance = reportSummary(report, {
+      const options = {
         campaign, business, mediaAdTypes, startDate, endDate: endDate < cutoff ? endDate : cutoff, includeWeeklyGa: !testMode,
-      });
+      };
+      const performance = reportSummary(testMode ? report : withSalesMonthlyPlans(report, options, filters.filterRows), options);
       response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       const yoy = getCampaignYoy(filters.yoyRows, campaign);
       response.end(JSON.stringify({ campaign, business, mediaAdTypes, startDate, endDate, ...performance, yoy, skippedTabs: report.skippedTabs }));
@@ -1132,7 +1177,7 @@ const server = createServer(async (request, response) => {
       const businessColumn = table.headers.indexOf('사업부');
       const mediaColumn = table.headers.indexOf('Media - AD Type');
       const campaigns = ['BY', 'BK'].includes(brand)
-        ? new Set(reportOptions(reportForBrand(await getWorkbookCampaignReport(filters), brand)).campaigns) : null;
+        ? new Set(reportOptions(reportForBrand(await getWorkbookCampaignReport(filters), brand, { splitBags: false })).campaigns) : null;
       const rows = table.rows.filter(row => (campaign === 'all' || row.campaign === campaign)
         && (!campaigns || campaigns.has(row.campaign))
         && (business === 'all' || row.values[businessColumn] === business)
@@ -1160,6 +1205,7 @@ const server = createServer(async (request, response) => {
     try {
       const filters = await getCampaignFilters();
       const brand = testMode ? null : url.searchParams.get('brand');
+      const daily = url.searchParams.get('daily') === '1';
       const report = reportForBrand(await getWorkbookCampaignReport(filters), brand);
       const campaignNames = ['BY', 'BK'].includes(brand) ? new Set(reportOptions(report).campaigns) : null;
       const business = testMode ? 'all' : url.searchParams.get('business') || 'all';
@@ -1167,12 +1213,15 @@ const server = createServer(async (request, response) => {
       const splitConversions = url.searchParams.get('splitConversions') === '1';
       const cumulative = !testMode && url.searchParams.get('cumulative') === '1';
       const cutoff = reportYesterday();
-      const result = reportMediaTable(report, {
+      const options = {
         campaign, business, mediaAdTypes: media === null ? null : media.split(',').filter(Boolean),
         startDate: startDate ?? '', endDate: endDate && endDate < cutoff ? endDate : cutoff,
         mediaHistory: (filters.historyRows ?? []).filter(row => !campaignNames || campaignNames.has(row.campaign)),
         useGaConversions: !testMode && !splitConversions, combineBusinesses: !testMode, cumulative,
-      });
+      };
+      const result = brand === 'BY' && daily
+        ? reportByDailyTable(report, options, filters.filterRows)
+        : reportMediaTable(testMode ? report : withSalesMonthlyPlans(report, options, filters.filterRows), options);
       result.skippedTabs = report.skippedTabs;
       response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       response.end(JSON.stringify(result));
@@ -1185,7 +1234,7 @@ const server = createServer(async (request, response) => {
   }
   const requestedPath = pathname === '/' ? 'index.html' : pathname === '/login' ? 'login.html' : pathname.slice(1);
   const publicAssets = /^assets\/[a-zA-Z0-9_-]+\.(png|jpg|jpeg|svg|webp|gif)$/.test(requestedPath);
-  const frontendFiles = new Set(['index.html', 'login.html', 'styles.css', 'account.css', 'account.js', 'app.js', 'metrics.js', 'campaign-filters.js', 'date-ranges.js', 'campaign-chat.js', 'by-daily-board.js']);
+  const frontendFiles = new Set(['index.html', 'login.html', 'styles.css', 'account.css', 'account.js', 'app.js', 'metrics.js', 'campaign-filters.js', 'date-ranges.js', 'campaign-chat.js', 'ga-campaign.js', 'report-export.js', 'node_modules/fflate/esm/browser.js', 'by-daily-board.js']);
   if (!frontendFiles.has(requestedPath) && !publicAssets) { response.writeHead(404); response.end('Not found'); return; }
   const filePath = normalize(join(root, requestedPath));
 
