@@ -1,5 +1,14 @@
 [
   {
+    "campaign": "Sales",
+    "channel": "메타",
+    "adName": "VID_Sales_C",
+    "slide": 2,
+    "label": "VID_Sales_C",
+    "image": "f302d418404d5681.png",
+    "matchBasis": "12월 Sales 게재보고 2번 슬라이드의 VID_Sales_C 아래 두 지면이 함께 나온 원본 이미지. 겹친 검은 이미지와 OFF 도형 제외."
+  },
+  {
     "campaign": "Diafuse",
     "channel": "유튜브",
     "adName": "VID_Diafuse_A",

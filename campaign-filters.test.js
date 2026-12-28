@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getAvailableBusinesses, getAvailableMedia, parseHistoryRows, parseMediaMixRows, parseMediaMixTable, selectMediaMixColumns } from './campaign-filters.js';
+import { getAvailableBusinesses, getAvailableMedia, parseHistoryRows, parseMediaMixRows, parseMediaMixTable, selectMixMonth, selectMediaMixColumns } from './campaign-filters.js';
 
 test('미디어믹스에서 사업부, 캠페인, Media - AD Type만 정리한다', () => {
   const result = parseMediaMixRows([
@@ -99,4 +99,22 @@ test('미디어믹스 표시 열을 헤더명 기준으로 제외하고 재배�
     headers: ['사업부', 'KPI', 'Budget'],
     rows: [{ campaign: 'Stonemaster', values: ['MKT', '도달', '10,000'] }],
   });
+});
+
+test('미디어믹스는 월별 계획만 종료일 기준 월로 좁히고 단기 종료 매체도 포함한다', () => {
+  const table = parseMediaMixTable([
+    ['캠페인','시작 일','종료 일'],
+    ['Sales','11월 01일','11월 30일'],
+    ['Sales','12월 01일','12월 3일'],
+    ['Sales','12월 01일','12월 31일'],
+    ['Season','10월 01일','10월 31일'],
+    ['Season','11월 01일','12월 31일'],
+    ['Monthly','2026-11-01','2026-11-30'],
+    ['Monthly','2026-12-01','2026-12-31'],
+    ['Monthly','2027-12-01','2027-12-31'],
+  ]);
+  const {rows} = table;
+  assert.deepEqual(selectMixMonth(table,'2026-12-27'),[rows[1],rows[2],rows[3],rows[4],rows[6]]);
+  assert.deepEqual(selectMixMonth(table,'2026-11-01'),[rows[0],rows[3],rows[4],rows[5]]);
+  assert.deepEqual(selectMixMonth(table,null),rows);
 });
