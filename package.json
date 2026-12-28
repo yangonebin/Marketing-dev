@@ -7,8 +7,5 @@
     "build": "node --test",
     "dev": "node server.js",
     "test": "node --test"
-  },
-  "dependencies": {
-    "fflate": "^0.8.4"
   }
 }
