@@ -790,7 +790,15 @@ function renderDailyPerformance(result, { unit, body, attributes, targets, group
     `<tr class="${className}"><th scope="row" class="report-total-label" colspan="${attributes.length}">${escapeHtml(label)}</th>${metrics(actual, target)}</tr>`;
   const renderPeriod = (result, month = '') => {
     const groupKey = perf ? perfMediaGroup : row => row.kpi;
-    const groupedRows = Map.groupBy(result.rows, groupKey);
+    const groupedRows = new Map();
+    {
+      let index = 0;
+      for (const row of result.rows) {
+        const key = groupKey(row, index++);
+        if (!groupedRows.has(key)) groupedRows.set(key, []);
+        groupedRows.get(key).push(row);
+      }
+    }
     const groupOrder = perf ? ['SA', 'DA'].filter(group => groupedRows.has(group)) : [...groupedRows.keys()];
     const rows = groupOrder.flatMap(group => groupedRows.get(group)).map(row => {
       const period = dailyOperationPeriod(row, result.endDate, perf);

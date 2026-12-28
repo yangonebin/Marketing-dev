@@ -35,7 +35,13 @@ export function getSelectedCampaignPeriod(rows, { campaign, business, yesterday 
   if (!campaign || campaign === 'all') return null;
   const selected = rows.filter(row => row.campaign === campaign && (business === 'all' || row.business === business));
   const earliest = dates => dates.filter(date => date && date <= yesterday).sort()[0];
-  const starts = [...Map.groupBy(selected, row => row.business).values()].map(unit =>
+  const groupsByBusiness = new Map();
+  for (const row of selected) {
+    const key = row.business;
+    if (!groupsByBusiness.has(key)) groupsByBusiness.set(key, []);
+    groupsByBusiness.get(key).push(row);
+  }
+  const starts = [...groupsByBusiness.values()].map(unit =>
     earliest(unit.map(row => getOperationDate(row.operationStart, row.firstRecordedDate ?? yesterday)))
     ?? earliest(unit.map(row => row.firstRecordedDate)));
   const start = earliest(starts);
