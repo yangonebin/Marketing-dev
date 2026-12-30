@@ -1,5 +1,5 @@
 import { gaScope } from './ga-campaign.js';
-import { createPreviewLookup } from './preview-deck.js';
+import { createPreviewLookup, resolveCatalogs } from './preview-deck.js';
 import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { getAvailableMedia, parseHistoryRows, parseMediaMixRows, parseMediaMixTable, selectMediaMixColumns } from './campaign-filters.js';
@@ -827,18 +827,8 @@ const server = createServer(async (request, response) => {
       });
       const reports = Array.isArray(deck) ? deck : [{ label: '게재보고서', id: deck }];
       const sources = reports.map(({ label, id }) => ({ label, url: 'https://docs.google.com/presentation/d/' + id + '/edit' }));
-      const filenames = new Map();
-      for (const row of rows) {
-        for (const { dir, index } of catalogs) {
-          const media = index?.[row.tab];
-          const file = media && Object.hasOwn(media, row.adName) ? media[row.adName] : '';
-          if (creativePreviewFilename.test(file) && existsSync(join(dir, file))) {
-            filenames.set(row, file);
-            break;
-          }
-        }
-      }
-      const missing = rows.filter(row => !filenames.has(row));
+      const { filenames, missing } = resolveCatalogs(catalogs, rows, (dir, file) =>
+        typeof file === 'string' && creativePreviewFilename.test(file) && existsSync(join(dir, file)));
       if (missing.length) {
         const matches = await lookupPreviews(reports.map(report => report.id), missing);
         for (const [row, match] of matches) {

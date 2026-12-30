@@ -1,7 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { zipSync, strToU8 } from 'fflate';
-import { readCreativeDeck, resolvePreviews, createPreviewLookup } from './preview-deck.js';
+import { readCreativeDeck, resolvePreviews, resolveCatalogs, createPreviewLookup } from './preview-deck.js';
+
+test('저장 이미지와 게재보고에서 광고명 대소문자만 무시하고 충돌 시 연결하지 않는다', () => {
+  const row = {tab:'메타',adName:'IMG_Sales_Kidsbag_7'};
+  const other = {...row,tab:'유튜브'};
+  const catalog = {index:{메타:{IMG_Sales_kidsbag_7:'a.png'}}};
+  const result = resolveCatalogs([catalog], [row,other], () => true);
+  assert.equal(result.filenames.get(row),'a.png');
+  assert.deepEqual(result.missing,[other]);
+  const conflict = {index:{메타:{IMG_SALES_KIDSBAG_7:'b.png'}}};
+  const blocked = resolveCatalogs([catalog,conflict,catalog], [row], () => true);
+  assert.equal(blocked.filenames.size,0);
+  assert.equal(blocked.missing.length,0);
+  const source = new Map([['메타|IMG_Sales_kidsbag_7',{image:'a.png'}]]);
+  assert.equal(resolvePreviews([source],[row,other]).get(row).image,'a.png');
+  source.set('메타|IMG_SALES_KIDSBAG_7',{image:'b.png'});
+  assert.equal(resolvePreviews([source],[row,other]).size,0);
+  assert.equal(row.adName,'IMG_Sales_Kidsbag_7');
+});
 
 const box = (x,y) => `<a:off x="${x}" y="${y}"/><a:ext cx="100" cy="100"/>`;
 const label = (x,y) => '<p:sp>'+box(x,y)+'<a:t>VID_Kids_test</a:t></p:sp>';

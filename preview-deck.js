@@ -92,14 +92,49 @@ export function createPreviewLookup(getToken) {
   };
 }
 
+// Preserve the original advertising names for display and performance grouping.
+function previewKey(tab, name) {
+  return tab + '|' + name.toLowerCase();
+}
+
+function addCandidate(index, key, candidate) {
+  // A null entry marks an ambiguous match and must remain blocked.
+  if (!index.has(key)) index.set(key, candidate);
+  else if (index.get(key)?.image !== candidate?.image) index.set(key, null);
+}
+
+export function resolveCatalogs(catalogs, rows, available) {
+  const index = new Map();
+  for (const { dir, index: catalog } of catalogs) {
+    for (const [tab, entries] of Object.entries(catalog ?? {})) {
+      for (const [name, image] of Object.entries(entries)) {
+        if (available(dir, image)) addCandidate(index, previewKey(tab, name), { image });
+      }
+    }
+  }
+  const filenames = new Map(), missing = [];
+  for (const row of rows) {
+    const key = previewKey(row.tab, row.adName);
+    const match = index.get(key);
+    if (match) filenames.set(row, match.image);
+    else if (!index.has(key)) missing.push(row);
+  }
+  return { filenames, missing };
+}
+
 export function resolvePreviews(decks, rows) {
   const matches = new Map();
   if (decks.includes(null)) return matches;
+  const index = new Map();
+  for (const deck of decks) {
+    for (const [key, candidate] of deck) {
+      const separator = key.indexOf('|');
+      addCandidate(index, previewKey(key.slice(0, separator), key.slice(separator + 1)), candidate);
+    }
+  }
   for (const row of rows) {
-    const key = row.tab+'|'+row.adName;
-    const candidates = decks.filter(deck => deck.has(key)).map(deck => deck.get(key));
-    const first = candidates[0];
-    if (first && candidates.every(item => item?.image === first.image)) matches.set(row, first);
+    const match = index.get(previewKey(row.tab, row.adName));
+    if (match) matches.set(row, match);
   }
   return matches;
 }
